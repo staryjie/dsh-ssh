@@ -6,7 +6,7 @@
  *   apply(ctx) 里 ctx.configForms.get(patch 的 insert.id) 拿配置表单句柄，
  *   注册 plugins.bundle.config slot 时用 inject 提供 hooks.settings 与 save，
  *   组件从 props 拿 useSettings(selector) 读、save(draft, revision) 写。
- *   - defaultTtl：默认连接时限（30m / 1h / 6h / 1d / 自定义）
+ *   - defaultTtl：默认连接时限（只能从 30m / 1h / 6h / 1d 选，默认 1h）
  *   - profiles：服务器档案（别名 → host / port / username / auth）
  * UI：主机档案用列表展示，顶部「添加主机」按钮打开弹窗填写；凭据经
  * ctx.remote.credentials 存进 DSH 凭据服务（ref 空间），不写入配置、不回显明文。
@@ -46,7 +46,7 @@
         title: 'SSH / SFTP 工具',
         subtitle: '让 Agent 按档案连接远程服务器、执行命令并传输文件。时限到期自动断开。',
         defaultTtl: '默认连接时限',
-        defaultTtlHint: '新连接的存活时间，可写 30m / 6h / 1d / 小时 / 分钟 / 天；最长 24 小时。连接后也可用 ssh_renew 单独续期。',
+        defaultTtlHint: '新连接的存活时间，只能从下方选项选择，默认 1 小时；连接后也可用 ssh_renew 单独续期。',
         presets: '快捷选择',
         profiles: '主机档案',
         profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。点「添加主机」新建，点「编辑」修改档案和凭据。',
@@ -103,7 +103,7 @@
         title: 'SSH / SFTP tools',
         subtitle: 'Let the Agent connect to remote servers by profile, run commands and transfer files. Connections close automatically when the TTL expires.',
         defaultTtl: 'Default connection TTL',
-        defaultTtlHint: 'Lifetime of a new connection: 30m / 6h / 1d / hours / minutes / days; 24h max. Use ssh_renew to extend a live connection.',
+        defaultTtlHint: 'Lifetime of a new connection: choose one of the presets below, default 1 hour. Use ssh_renew to extend a live connection.',
         presets: 'Presets',
         profiles: 'Hosts',
         profilesHint: 'The Agent connects by alias. Click "Add host" to create one, "Edit" to change its profile and credentials.',
@@ -195,8 +195,10 @@
         })
       }
       function draftFrom(value) {
+        var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
         return {
-          defaultTtl: (value && typeof value.defaultTtl === 'string' && value.defaultTtl) ? value.defaultTtl : '1h',
+          // 只认预设值；旧配置里的自定义写法一律回退到 1h，界面上始终只有一个选中项。
+          defaultTtl: TTL_PRESETS.indexOf(raw) >= 0 ? raw : '1h',
           rows: toRows(value),
         }
       }
@@ -235,8 +237,10 @@
             auth: r.auth,
           }
         })
+        var ttl = String(d.defaultTtl || '').trim().toLowerCase()
+        if (TTL_PRESETS.indexOf(ttl) < 0) ttl = '1h'
         return [
-          { op: 'set', path: ['defaultTtl'], value: d.defaultTtl.trim() || '1h' },
+          { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
         ]
       }
@@ -606,19 +610,14 @@
             h('div', { className: 'dshssh-presets' }, TTL_PRESETS.map(function (v) {
               return h('button', {
                 type: 'button', key: v, className: 'dshssh-chip',
+                disabled: !writable,
                 'data-on': draft.defaultTtl.trim().toLowerCase() === v ? '1' : '0',
-                onClick: function () { setDraft(function (d) { return { defaultTtl: v, rows: d.rows } }) },
+                onClick: function () {
+                  if (!writable) return
+                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows } })
+                },
               }, v)
             })),
-            h('div', { className: 'dshssh-row' },
-              h('span', { className: 'dshssh-lbl' }, t('presets')),
-              h('input', {
-                className: 'dshssh-in', type: 'text', value: draft.defaultTtl,
-                placeholder: '1h', disabled: !writable,
-                onChange: function (e) {
-                  setDraft(function (d) { return { defaultTtl: e.target.value, rows: d.rows } })
-                },
-              })),
           ),
 
           h('div', { className: 'dshssh-card' },
