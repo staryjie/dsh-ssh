@@ -1,5 +1,5 @@
 // 离线冒烟测试：用 mock SFTP session 验证 lib/sftp-ops.js 的读写/建目录/删除/重命名/stat。
-// 运行： & "$env:DSH_NODE_EXECUTABLE" tests/smoke-sftp.mjs
+// 运行： node tests/smoke-sftp.mjs
 import assert from 'node:assert/strict'
 import { readFile, writeFile, mkdir, remove, rename, stat, chmod, chown, symlink, readlink } from '../lib/sftp-ops.js'
 

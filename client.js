@@ -21,16 +21,22 @@
   Loader.load({
     id: '@local/dsh-ssh',
     factory: function (require) {
-      var module = { exports: {} }
-      var exports = module.exports
-      var opt = function (id) { try { return require(id) } catch (_) { return null } }
+        var module = { exports: {} }
+        var exports = module.exports
+        var opt = function (id) { try { return require(id) } catch (_) { return null } }
 
-      var React = opt('react')
-      if (!React) {
-        exports.apply = function () {}
-        exports.inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
-        return module.exports
-      }
+        // apply 实际用到的运行时服务；降级分支与正常分支共用同一份，避免不一致。
+        var INJECT = [
+          'slots', 'locale', 'remote', 'remote.credentials', 'configForms',
+          'sidebarRight', 'sidebarRightTabs',
+        ]
+
+        var React = opt('react')
+        if (!React) {
+          exports.apply = function () {}
+          exports.inject = INJECT
+          return module.exports
+        }
       var h = React.createElement
       var useState = React.useState
       var useEffect = React.useEffect
@@ -40,11 +46,15 @@
       var KEY = '@local/dsh-ssh'
       var CONFIG_ID = 'dsh-ssh' // cordis.patch.yml 里的 insert.id
       var SLOT = 'plugins.bundle.config'
+      var TAB_KIND = 'dsh-ssh-config'
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
         title: 'SSH / SFTP 工具',
         subtitle: '让 Agent 按档案连接远程服务器、执行命令并传输文件。时限到期自动断开。',
+        panelTitle: 'SSH / SFTP 配置',
+        panelGuideDesc: '管理服务器档案、默认时限与登录凭据。',
+        openPanel: '打开 SSH 配置',
         defaultTtl: '默认连接时限',
         defaultTtlHint: '新连接的存活时间，只能从下方选项选择，默认 1 小时；连接后也可用 ssh_renew 单独续期。',
         presets: '快捷选择',
@@ -102,6 +112,9 @@
       var en = {
         title: 'SSH / SFTP tools',
         subtitle: 'Let the Agent connect to remote servers by profile, run commands and transfer files. Connections close automatically when the TTL expires.',
+        panelTitle: 'SSH / SFTP setup',
+        panelGuideDesc: 'Manage host profiles, default TTL and login credentials.',
+        openPanel: 'Open SSH setup',
         defaultTtl: 'Default connection TTL',
         defaultTtlHint: 'Lifetime of a new connection: choose one of the presets below, default 1 hour. Use ssh_renew to extend a live connection.',
         presets: 'Presets',
@@ -247,7 +260,7 @@
 
       // ---- 样式（组件内 <style>，卸载即移除，不污染全局） -----------------
       var CSS = [
-        '.dshssh{display:grid;gap:14px;max-width:820px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
+        '.dshssh{display:grid;gap:14px;max-width:820px;padding-left:2px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
         '.dshssh-card{border:1px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l));background:var(--dsw-alias-settings-card-fill,transparent);border-radius:12px;padding:14px;display:grid;gap:10px}',
         '.dshssh-h{font-size:14px;font-weight:600;margin:0}',
         '.dshssh-sub{color:var(--dsw-alias-label-secondary);font-size:12px;margin:0}',
@@ -273,6 +286,9 @@
         '.dshssh-note[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 12%,transparent)}',
         '.dshssh-note[data-tone="err"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 12%,transparent)}',
         '.dshssh-summary{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dsw-alias-label-secondary)}',
+        '.dshssh-header-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;white-space:nowrap}',
+        '.dshssh-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+        '.dshssh-header-btn span{font-weight:600}',
         '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45)}',
         '.dshssh-modal-inner{width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:14px;padding:18px;display:grid;gap:12px;background:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff));color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l);box-shadow:0 12px 40px rgba(0,0,0,.28)}',
         '.dshssh-modal-title{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:600;margin:0}',
@@ -304,6 +320,7 @@
 
       function Summary(p) {
         var t = p.t
+        ensureCss()
         var source = readSource(p)
         var d = draftFrom(source && source.value)
         return h('div', { className: 'dshssh-summary' },
@@ -596,7 +613,6 @@
         }
 
         return h('div', { className: 'dshssh' },
-          h('style', { 'data-dshssh': '1' }, CSS),
           h('div', { className: 'dshssh-card' },
             h('h3', { className: 'dshssh-h' }, t('title')),
             h('p', { className: 'dshssh-sub' }, t('subtitle')),
@@ -670,6 +686,22 @@
         )
       }
 
+      function SshIcon(props) {
+        var s = 18
+        if (typeof props === 'number') s = props
+        else if (props && typeof props.size === 'number') s = props.size
+        return h('svg', {
+          width: s, height: s, viewBox: '0 0 24 24', fill: 'none',
+          'aria-hidden': true, focusable: 'false',
+          style: { flex: '0 0 auto', display: 'block' },
+        },
+          h('circle', { cx: 7.5, cy: 7.5, r: 3.4, stroke: 'currentColor', strokeWidth: 1.7 }),
+          h('circle', { cx: 7.5, cy: 7.5, r: 1.1, fill: 'currentColor' }),
+          h('path', { d: 'M10 10 18.8 18.8', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' }),
+          h('path', { d: 'M14.8 14.8 16.6 13M17.4 17.4 19.2 15.6', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
+        )
+      }
+
       function makeCard(boundT) {
         return function SshConfigCard(props) {
           var t = typeof props.t === 'function' ? props.t : boundT
@@ -693,32 +725,80 @@
           : null
 
         var Card = makeCard(t)
-        var reg = function () {
-          var options = { name: SLOT, key: KEY, locale: NS }
-          if (ctx.remote) options.inject = function () { return { remote: ctx.remote } }
-          if (settings) {
-            var baseInject = options.inject
-            options.inject = function () {
-              var injected = baseInject ? baseInject() : {}
-              return {
-                remote: injected.remote,
-                hooks: { settings: settings },
-                save: function (value, revision) {
-                  if (!settings || typeof settings.mutate !== 'function') return Promise.resolve(false)
-                  return settings.mutate(opsFrom(value), revision)
-                },
-              }
-            }
+
+        // 配置页和右侧栏共用同一套注入：settings hook(读) + save(写) + remote(凭据)。
+        function cardInject() {
+          var injected = ctx.remote ? { remote: ctx.remote } : {}
+          if (!settings) return injected
+          injected.hooks = { settings: settings }
+          injected.save = function (value, revision) {
+            if (!settings || typeof settings.mutate !== 'function') return Promise.resolve(false)
+            return settings.mutate(opsFrom(value), revision)
           }
-          return ctx.slots.register(options, Card)
+          return injected
         }
+
+        function registerCard(slotName) {
+          var options = { name: slotName, key: KEY, locale: NS, inject: cardInject }
+          var reg = function () { return ctx.slots.register(options, Card) }
+          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(slotName, reg) : reg()
+        }
+
+        // 1) 插件 / 扩展页里的配置卡（原有入口）。
+        ctx.effect(function () { return registerCard(SLOT) }, 'dsh-ssh: ' + SLOT)
+
+        // 2) 右侧栏 tab 类型 + 可发现卡片（title/guide 来自 register 元数据，不手填占位 slot）。
+        if (ctx.sidebarRightTabs && typeof ctx.sidebarRightTabs.register === 'function') {
+          ctx.effect(function () {
+            return ctx.sidebarRightTabs.register({
+              id: KEY,
+              kind: TAB_KIND,
+              title: function () { return t('panelTitle') },
+              guide: [{
+                id: KEY,
+                order: 24,
+                title: function () { return t('panelTitle') },
+                description: function () { return t('panelGuideDesc') },
+                icon: SshIcon,
+              }],
+            })
+          }, 'dsh-ssh: tab type')
+        }
+
+        // 3) 右侧栏面板 body：复用同一张配置卡，按 key=插件 id 分发。
+        ctx.effect(function () { return registerCard('sidebar.right.pane.tab') }, 'dsh-ssh: sidebar.right.pane.tab')
+
+        // 4) 会话右上角按钮：点击打开右侧栏配置 tab。
+        function openPanel() {
+          try {
+            if (ctx.sidebarRight && typeof ctx.sidebarRight.openTab === 'function') {
+              ctx.sidebarRight.openTab(TAB_KIND)
+            }
+          } catch (e) {
+            console.warn('[dsh-ssh] openTab failed', e)
+          }
+        }
+        function HeaderButton() {
+          return h('button', {
+            type: 'button',
+            className: 'dshssh-header-btn',
+            title: t('openPanel'),
+            'aria-label': t('openPanel'),
+            onClick: openPanel,
+          }, SshIcon(16), h('span', null, 'SSH'))
+        }
+        var HEADER_SLOT = 'conversation.session.header.utilities'
         ctx.effect(function () {
-          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(SLOT, reg) : reg()
-        }, 'dsh-ssh: ' + SLOT)
+          var options = {
+            name: HEADER_SLOT, id: KEY, order: 35, locale: NS, inject: function () { return {} },
+          }
+          var reg = function () { return ctx.slots.register(options, HeaderButton) }
+          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(HEADER_SLOT, reg) : reg()
+        }, 'dsh-ssh: ' + HEADER_SLOT)
       }
 
       exports.apply = apply
-      exports.inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
+      exports.inject = INJECT
       return module.exports
     },
   })

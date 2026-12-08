@@ -1,6 +1,6 @@
 // 离线单测：manager 的 TTL 解析、所有权隔离、连接数上限、到期销毁、有界 exec 输出。
 // 用可注入的 clientFactory 造假 ssh2 Client，不需要真实服务器。
-// 运行： & "C:\...\.desktop-bin\node.cmd" tests/smoke-manager.mjs
+// 运行： node tests/smoke-manager.mjs
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { ConnectionManager, parseTtl, execCommand } from '../lib/manager.js'
