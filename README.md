@@ -169,3 +169,36 @@ SFTP 文件读写说明：
 - `ssh_exec` 的 stdout/stderr 各截断到 64 KiB。
 - 连接数上限 32，每条连接占用一个 SSH 会话；建议用完即 `ssh_disconnect`。
 - `ssh_set_credential` 的工具参数会进入会话记录；敏感环境下请在配置卡的「登录凭据」区输入，值不会留在会话里。
+
+### 开发注意事项：新建文件缺 Low 完整性标签
+
+本插件由 DSH 的低完整性 Agent 进程开发与加载。工作区根目录带 Windows 的
+Low Mandatory Level 标签，其下新建的文件会继承该标签，低完整性进程才能读写。
+若文件被从外部覆盖写出（Git checkout、提权脚本等），可能丢失 Low 标签、变成
+Medium，此时低完整性进程无法删除/覆盖它，典型报错：
+
+```
+error: unable to unlink old 'lib/tools.js': Invalid argument
+```
+
+这与文件授权（DACL）无关——Windows 的完整性检查在 DACL 之前。补授权无效。
+
+**自检**（普通权限即可，只读）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-integrity.ps1
+```
+
+输出 `全部正常（LOW）` 即健康；若列出 `无标签` 文件则按下面步骤修复。
+
+**修复**（确认工作区干净、HEAD 有完整版本后）：
+
+1. 提权删除缺标签的文件；若其所在目录也缺 Low 标签（`icacls <目录>` 末尾无
+   `Mandatory Label\Low`），连空目录一起删掉。
+2. 普通权限 `git checkout HEAD -- <路径>` 重建。新文件/目录从带 Low 标签的父目录
+   继承 Low。
+3. 重跑自检脚本确认全部为 LOW，再 `node --check` 验证语法。
+
+> 不要试图用 `icacls /setintegritylevel` 给单个 Medium 文件补标签：设置完整性标签
+> 需要 WRITE_DAC，低完整性进程没有该权限，会报 `Access is denied`。「删除 + 重建」
+> 是唯一可靠的路径。
