@@ -341,7 +341,7 @@
             return h('div', { className: 'dshssh-credrow', key: f.key },
               h('span', { className: 'dshssh-lbl' }, f.label),
               h('input', {
-                className: 'dshssh-in', type: f.type, value: '',
+                className: 'dshssh-in', type: f.type, defaultValue: '',
                 placeholder: view.configured ? t('credConfigured') : t('credNotConfigured'),
                 onKeyDown: function (e) {
                   if (e.key === 'Enter' && e.target.value) { setValue(ref, e.target.value); e.target.value = '' }
