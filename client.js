@@ -230,7 +230,7 @@
 
       // ---- 样式（组件内 <style>，卸载即移除，不污染全局） -----------------
       var CSS = [
-        '.dshssh{display:grid;gap:14px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
+        '.dshssh{display:grid;gap:14px;max-width:820px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
         '.dshssh-card{border:1px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l));background:var(--dsw-alias-settings-card-fill,transparent);border-radius:12px;padding:14px;display:grid;gap:10px}',
         '.dshssh-h{font-size:14px;font-weight:600;margin:0}',
         '.dshssh-sub{color:var(--dsw-alias-label-secondary);font-size:12px;margin:0}',
@@ -243,7 +243,7 @@
         '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}',
         '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link)}',
         '.dshssh-p{border:1px solid var(--dsw-alias-border-l);border-radius:10px;padding:10px;display:grid;gap:8px}',
-        '.dshssh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}',
+        '.dshssh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;max-width:700px}',
         '.dshssh-f{display:grid;gap:3px}',
         '.dshssh-f label{color:var(--dsw-alias-label-tertiary);font-size:11px}',
         '.dshssh-btn{font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap}',
@@ -257,7 +257,7 @@
         '.dshssh-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;padding:1px 6px;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);user-select:all}',
         '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;margin-top:2px;display:grid;gap:6px}',
         '.dshssh-credrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}',
-        '.dshssh-credrow .dshssh-in{flex:1 1 180px}',
+        '.dshssh-credrow .dshssh-in{flex:0 1 260px}',
         '.dshssh-configured{color:var(--dsw-alias-state-success-primary,#34c759);font-size:11px}',
       ].join('\n')
       var cssInjected = false
