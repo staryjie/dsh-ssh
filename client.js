@@ -348,7 +348,7 @@
         '.dshssh-presets{display:flex;gap:6px;flex-wrap:wrap}',
         '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}',
         '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link)}',
-        '.dshssh-hosts{display:grid;gap:8px}',
+        '.dshssh-hosts{display:grid;gap:4px}',
         '.dshssh-host{border:1px solid var(--dsw-alias-border-l);border-radius:10px;padding:10px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
         '.dshssh-host-main{flex:1 1 220px;min-width:0}',
         '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
