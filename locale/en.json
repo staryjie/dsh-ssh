@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SSH and SFTP tools",
+    "description": "Lets the Agent connect to configured SSH servers, run remote commands, transfer files over SFTP, and expire each connection on its own timer (1h, 6h, 1d). Credentials stay in DSH's credential store."
+  }
+}

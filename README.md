@@ -1,0 +1,117 @@
+# DSH SSH/SFTP 插件
+
+让 Agent 在会话中按服务器档案主动建立 SSH 连接、执行远程命令、通过 SFTP 上传下载文件。每条连接独立计时，到期自动断开。
+
+## 设计要点
+
+- **Agent 不接触明文凭据**：档案只存地址、端口、用户名和认证方式；密码或私钥保存在 DSH 凭据服务里，Agent 只按别名连接。
+- **会话隔离**：连接归属于创建它的 Agent；会话销毁时自动断开该会话的连接。
+- **独立时限**：每条连接从建立时计时，可单独续期；到期自动关闭。
+
+## 安装
+
+在 DSH 插件管理器中安装本目录（bundle）。安装后需要在插件配置中添加服务器档案并配置登录凭据，工具才会可用。
+
+## 配置服务器档案
+
+**推荐：图形界面。** 打开 DSH 的「插件 / 扩展」页，找到本插件，在配置卡里直接设置：
+
+- **默认连接时限**：快捷选 `30m / 1h / 6h / 1d`，或手填 `1h`、`6h`、`1d`、`小时 / 分钟 / 天`、毫秒数；上限 24 小时。
+- **服务器档案**：点「添加档案」逐台填写别名、主机、端口、用户名、认证方式。
+
+保存后立即生效——Agent 下一次调用工具就会用到新档案和新时限，无需重启。密码 / 私钥不在这里填，仍走下面的凭据工具。
+
+**可选：YAML。** 也可以编辑用户 profile 的 `cordis.patch.yml` 对应插入行：
+
+```yaml
+- insert:
+    - id: dsh-ssh
+      name: '@local/dsh-ssh'
+      config:
+        defaultTtl: 6h
+        profiles:
+          prod-web:
+            host: 192.0.2.10
+            port: 22
+            username: deploy
+            auth: privateKey
+          staging:
+            host: staging.example.com
+            username: ubuntu
+            auth: password
+```
+
+字段说明：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `host` | 是 | 服务器地址 |
+| `port` | 否 | SSH 端口，默认 22 |
+| `username` | 是 | 登录用户名 |
+| `auth` | 否 | `password`（默认）或 `privateKey` |
+
+`defaultTtl` 是未指定时限时采用的默认值，支持 `1h`、`6h`、`1d`、`30m` 或毫秒数，上限 24 小时。
+
+## 配置登录凭据
+
+推荐用本机私钥路径（只存路径，不把密钥内容放进会话）：
+
+```
+ssh_set_credential {
+  "profile": "prod-web",
+  "privateKeyPath": "C:\\Users\\me\\.ssh\\id_ed25519",
+  "passphrase": "可选口令"
+}
+```
+
+密码方式可用，但 `ssh_set_credential` 的参数会留在会话记录中，请自行评估风险：
+
+```
+ssh_set_credential {
+  "profile": "staging",
+  "password": "..."
+}
+```
+
+## Agent 工具
+
+| 工具 | 用途 |
+| --- | --- |
+| `ssh_connect` | 按档案别名建立连接，可带 `ttl` |
+| `ssh_exec` | 在指定连接上执行远程命令 |
+| `ssh_sftp_list` | 列出远程目录（最多 500 条） |
+| `ssh_sftp_upload` | 上传本机文件到远程路径 |
+| `ssh_sftp_download` | 下载远程文件到本机路径 |
+| `ssh_sftp_read` | 读取远程文件内容（文本或 base64，默认上限 64 KiB） |
+| `ssh_sftp_write` | 把文本写入远程文件（覆盖/追加/仅新建，上限 1 MiB） |
+| `ssh_sftp_mkdir` | 创建远程目录（可递归创建父目录） |
+| `ssh_sftp_remove` | 删除远程文件或目录（删非空目录须 `recursive=true`） |
+| `ssh_sftp_rename` | 重命名或移动远程文件/目录（可选覆盖） |
+| `ssh_sftp_stat` | 查看远程文件/目录的类型、大小、权限、时间等元信息 |
+| `ssh_renew` | 从当前时刻重新计算连接时限 |
+| `ssh_connections` | 列出当前会话的连接与剩余时间 |
+| `ssh_disconnect` | 关闭一条连接 |
+| `ssh_set_credential` | 为档案写入登录信息到凭据服务 |
+
+时限字符串支持：`30m`、`1h`、`6h`、`1d`，也支持 `90 分钟`、`2 小时`、`毫秒数`；最大 24 小时。
+
+SFTP 文件读写说明：
+
+- `ssh_sftp_read` 默认读 64 KiB，最大 1 MiB；更大文件用 `ssh_sftp_download` 下载到本地再处理。二进制用 `encoding: "base64"`。
+- `ssh_sftp_write` 单次内容上限 1 MiB；`flag` 为 `w`（覆盖）、`a`（追加）、`wx`（仅新建）。二进制用 `encoding: "base64"`。
+- `ssh_sftp_remove` 与 `ssh_sftp_rename` 的 `overwrite` 是不可逆操作，Agent 应先 `ssh_sftp_stat` 确认目标。
+
+## 时限示例
+
+- 用户说「连 prod-web，一小时后断」→ `ssh_connect(profile="prod-web", ttl="1h")`
+- 用户说「再续六小时」→ `ssh_renew(connectionId="...", ttl="6h")`
+- 用户说「列出我的连接」→ `ssh_connections()`
+
+## 已知限制
+
+- 档案和凭据必须先配置；Agent 不能连接未预先定义的任意主机。
+- SFTP 支持列目录、上传、下载、读、写、建目录、删除、重命名、stat；暂不支持 chmod/chown 等权限修改和符号链接管理。
+- `ssh_sftp_read` 每次最多 1 MiB、`ssh_sftp_write` 每次最多 1 MiB；更大文件请走上传/下载。
+- `ssh_exec` 的 stdout/stderr 各截断到 64 KiB。
+- 连接数没有硬限制，但每条连接占用一个 SSH 会话；建议用完即 `ssh_disconnect`。
+- `ssh_set_credential` 的工具参数会进入会话记录；敏感环境下请由用户离线写入凭据服务。

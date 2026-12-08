@@ -1,0 +1,15 @@
+node_modules/
+.npm-cache/
+.acl-reports/
+.memsearch/
+
+# 会话期逆向 DSH 内部结构的临时探针，不是插件代码
+asar_probe.cjs
+asar_probe.js
+asar_probe.ps1
+extract.cjs
+probe.cjs
+probe.js
+scan.cjs
+_research_*.cjs
+_research_*.js
