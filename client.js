@@ -8,7 +8,9 @@
  *   组件从 props 拿 useSettings(selector) 读、save(draft, revision) 写。
  *   - defaultTtl：默认连接时限（30m / 1h / 6h / 1d / 自定义）
  *   - profiles：服务器档案（别名 → host / port / username / auth）
- * 凭据（密码 / 私钥）不在此填写，走会话里的 ssh_set_credential 工具。
+ * 凭据（密码 / 私钥 / 口令）在档案里直接填写，经 ctx.remote.credentials 存进
+ * DSH 凭据服务（ref 空间），不写入配置、不回显明文；Host 侧 readCredential
+ * 会把 ref 与 record 合并，会话里的 ssh_set_credential 仍然可用。
  *
  * 拿不到 React / configForms 时安静降级为只读提示，不拖垮宿主页面。
  * 文案走 Client locale service，中英双语，跟随 DSH 界面语言。
@@ -27,7 +29,7 @@
       var React = opt('react')
       if (!React) {
         exports.apply = function () {}
-        exports.inject = ['slots', 'locale', 'configForms']
+        exports.inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
         return module.exports
       }
       var h = React.createElement
@@ -72,9 +74,24 @@
         readonly: '当前配置不可写（只读或未连接宿主）。',
         loading: '正在读取配置…',
         invalid: '请检查：别名 / 主机 / 用户名不能为空，端口需在 1–65535 之间，别名不能重复。',
+        credSection: '登录凭据',
+        credHint: '凭据只存进 DSH 凭据服务，不写进配置、也不回显明文。请先填写并保存别名，再设置凭据。',
+        credPassword: '密码',
+        credPrivateKeyPath: '私钥文件路径',
+        credPrivateKey: '私钥内容（PEM）',
+        credPassphrase: '私钥口令',
+        credSet: '保存',
+        credClear: '清除',
+        credConfigured: '已配置（留空不改动）',
+        credNotConfigured: '未配置',
+        credNeedAlias: '请先填写别名，再设置凭据。',
+        credSaved: '凭据已保存',
+        credCleared: '凭据已清除',
+        credWriteFailed: '凭据写入失败：%e',
+        credUnavailable: '凭据服务不可用，请在会话里用 ssh_set_credential 设置。',
         summary: '默认时限 %t · %n 个档案',
         summaryNone: '未配置档案',
-         docs: '用法：在会话里用 ssh_connect / ssh_exec / ssh_sftp_* 工具，profile 填下面的别名。SFTP 支持列目录、上传下载、读、写、建目录、删除、重命名、stat。',
+         docs: '用法：在会话里用 ssh_connect / ssh_exec / ssh_sftp_* 工具，profile 填下面的别名。SFTP 支持列目录、上传下载、读、写、建目录、删除、重命名、stat。凭据也可在会话里用 ssh_set_credential 设置。',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -107,12 +124,42 @@
         readonly: 'Config is read-only (or host unavailable).',
         loading: 'Loading config…',
         invalid: 'Check: alias / host / username must not be empty, port must be 1–65535, and aliases must be unique.',
+        credSection: 'Credentials',
+        credHint: 'Credentials go only to the DSH credential service — never into config, never echoed back. Save the alias first, then set credentials.',
+        credPassword: 'Password',
+        credPrivateKeyPath: 'Private key path',
+        credPrivateKey: 'Private key (PEM)',
+        credPassphrase: 'Key passphrase',
+        credSet: 'Save',
+        credClear: 'Clear',
+        credConfigured: 'Configured (leave blank to keep)',
+        credNotConfigured: 'Not configured',
+        credNeedAlias: 'Enter an alias before setting credentials.',
+        credSaved: 'Credential saved',
+        credCleared: 'Credential cleared',
+        credWriteFailed: 'Failed to save credential: %e',
+        credUnavailable: 'Credential service unavailable; use ssh_set_credential in the session instead.',
         summary: 'TTL %t · %n profile(s)',
         summaryNone: 'No profiles configured',
-         docs: 'Usage: in a session call ssh_connect / ssh_exec / ssh_sftp_* with a profile alias below. SFTP covers list, upload/download, read, write, mkdir, remove, rename and stat.',
+         docs: 'Usage: in a session call ssh_connect / ssh_exec / ssh_sftp_* with a profile alias below. SFTP covers list, upload/download, read, write, mkdir, remove, rename and stat. Credentials can also be set with ssh_set_credential in the session.',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
+
+      // 与 lib/credentials.js 的 refNamesFor 完全一致：别名 → 大写下划线 ref 前缀。
+      function refNames(alias) {
+        var s = String(alias || '').trim().toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '')
+          .toUpperCase().replace(/-/g, '_')
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(s)) s = 'DEFAULT'
+        var p = 'DSH_SSH_' + s + '_'
+        return {
+          password: p + 'PASSWORD',
+          privateKey: p + 'PRIVATE_KEY',
+          privateKeyPath: p + 'PRIVATE_KEY_PATH',
+          passphrase: p + 'PASSPHRASE',
+        }
+      }
 
       function fmt(tpl, vars) {
         return String(tpl).replace(/%(\w+)/g, function (m, k) {
@@ -208,6 +255,10 @@
         '.dshssh-note[data-tone="err"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 12%,transparent)}',
         '.dshssh-summary{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dsw-alias-label-secondary)}',
         '.dshssh-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;padding:1px 6px;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);user-select:all}',
+        '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;margin-top:2px;display:grid;gap:6px}',
+        '.dshssh-credrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}',
+        '.dshssh-credrow .dshssh-in{flex:1 1 180px}',
+        '.dshssh-configured{color:var(--dsw-alias-state-success-primary,#34c759);font-size:11px}',
       ].join('\n')
       var cssInjected = false
       function ensureCss() {
@@ -229,6 +280,89 @@
           }))
       }
 
+      // 单个档案的凭据编辑：值只写进 DSH 凭据服务（ref 空间），不进配置草稿。
+      // 用 describe 拿 configured 状态，绝不读回明文。
+      function Credentials(p) {
+        var t = p.t, alias = p.alias, auth = p.auth, remote = p.remote
+        var info = p.info || {}, setInfo = p.setInfo, notice = p.notice
+        var useEffect = React.useEffect
+        var api = remote && remote.credentials
+        var names = refNames(alias)
+        var fields = auth === 'privateKey'
+          ? [
+              { key: 'passphrase', label: t('credPassphrase'), type: 'password' },
+              { key: 'privateKey', label: t('credPrivateKey'), type: 'password' },
+              { key: 'privateKeyPath', label: t('credPrivateKeyPath'), type: 'text' },
+            ]
+          : [{ key: 'password', label: t('credPassword'), type: 'password' }]
+
+        var refresh = function () {
+          if (!api || typeof api.describe !== 'function') return
+          var refs = fields.map(function (f) { return names[f.key] })
+          Promise.resolve(api.describe(refs)).then(function (response) {
+            var views = response && response.ok ? response.value : null
+            if (views && typeof views === 'object') setInfo(function (prev) {
+              var next = {}
+              Object.keys(prev || {}).forEach(function (k) { next[k] = prev[k] })
+              Object.keys(views).forEach(function (k) { next[k] = views[k] })
+              return next
+            })
+          }).catch(function () {})
+        }
+        useEffect(function () { refresh() }, [api, alias, auth])
+        var setValue = function (ref, value) {
+          if (!api || typeof api.set !== 'function') return
+          Promise.resolve(api.set(ref, value)).then(function () {
+            refresh()
+            notice({ tone: 'ok', text: t('credSaved') })
+          }).catch(function (e) {
+            notice({ tone: 'err', text: fmt(t('credWriteFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+        var clearValue = function (ref) {
+          if (!api || typeof api.unset !== 'function') return
+          Promise.resolve(api.unset(ref)).then(function () {
+            refresh()
+            notice({ tone: 'ok', text: t('credCleared') })
+          }).catch(function (e) {
+            notice({ tone: 'err', text: fmt(t('credWriteFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+
+        if (!alias.trim()) return h('div', { className: 'dshssh-hint' }, t('credNeedAlias'))
+        if (!api) return h('div', { className: 'dshssh-hint' }, t('credUnavailable'))
+
+        return h('div', { className: 'dshssh-cred' },
+          h('div', { className: 'dshssh-h' }, t('credSection')),
+          h('p', { className: 'dshssh-hint' }, t('credHint')),
+          fields.map(function (f) {
+            var ref = names[f.key]
+            var view = info[ref] || {}
+            return h('div', { className: 'dshssh-credrow', key: f.key },
+              h('span', { className: 'dshssh-lbl' }, f.label),
+              h('input', {
+                className: 'dshssh-in', type: f.type, value: '',
+                placeholder: view.configured ? t('credConfigured') : t('credNotConfigured'),
+                onKeyDown: function (e) {
+                  if (e.key === 'Enter' && e.target.value) { setValue(ref, e.target.value); e.target.value = '' }
+                },
+              }),
+              view.configured ? h('span', { className: 'dshssh-configured' }, '✓') : null,
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                onClick: function (e) {
+                  var node = e.target.parentElement.querySelector('input')
+                  if (node && node.value) { setValue(ref, node.value); node.value = '' }
+                },
+              }, t('credSet')),
+              view.configured ? h('button', {
+                type: 'button', className: 'dshssh-btn', onClick: function () { clearValue(ref) },
+              }, t('credClear')) : null,
+            )
+          }),
+        )
+      }
+
       // 从 slot 注入的 useSettings hook 读配置快照（selector 模式，等同 useSyncExternalStore）。
       function readSource(p) {
         var useSettings = p.useSettings
@@ -244,7 +378,7 @@
       }
 
       function Page(p) {
-        var t = p.t, save = p.save
+        var t = p.t, save = p.save, remote = p.remote
         ensureCss()
         var source = readSource(p)
         var value = source && source.value
@@ -262,6 +396,8 @@
         }
         var note = useState(null)
         var msg = note[0], setMsg = note[1]
+        var credInfoPair = useState({})
+        var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
 
         // 宿主 revision 变化（外部保存 / 刷新）时同步草稿。
         useEffect(function () {
@@ -380,6 +516,10 @@
                   writable ? h('div', { className: 'dshssh-row' },
                     h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeRow(i) } }, t('remove')),
                   ) : null,
+                  writable ? h(Credentials, {
+                    t: t, alias: r.alias, auth: r.auth, remote: remote,
+                    info: credInfo, setInfo: setCredInfo, notice: setMsg,
+                  }) : null,
                 )
               }),
             writable ? h('div', { className: 'dshssh-row' },
@@ -407,7 +547,7 @@
           var t = typeof props.t === 'function' ? props.t : boundT
           return props.view === 'summary'
             ? h(Summary, { t: t, useSettings: props.useSettings })
-            : h(Page, { t: t, useSettings: props.useSettings, save: props.save })
+            : h(Page, { t: t, useSettings: props.useSettings, save: props.save, remote: props.remote })
         }
       }
 
@@ -427,9 +567,13 @@
         var Card = makeCard(t)
         var reg = function () {
           var options = { name: SLOT, key: KEY, locale: NS }
+          if (ctx.remote) options.inject = function () { return { remote: ctx.remote } }
           if (settings) {
+            var baseInject = options.inject
             options.inject = function () {
+              var injected = baseInject ? baseInject() : {}
               return {
+                remote: injected.remote,
                 hooks: { settings: settings },
                 save: function (value, revision) {
                   if (!settings || typeof settings.mutate !== 'function') return Promise.resolve(false)
@@ -446,7 +590,7 @@
       }
 
       exports.apply = apply
-      exports.inject = ['slots', 'locale', 'configForms']
+      exports.inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
       return module.exports
     },
   })
