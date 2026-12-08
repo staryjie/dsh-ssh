@@ -1,4 +1,4 @@
-import { readCredential, writeCredential, deleteCredential, listCredentialAliases } from 'file:///D:/Code/tools/dsh-ssh/lib/credentials.js'
+import { readCredential, writeCredential, deleteCredential, listCredentialAliases } from '../lib/credentials.js'
 
 const store = new Map()
 const mock = {

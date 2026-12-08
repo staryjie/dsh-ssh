@@ -1,7 +1,7 @@
 // 离线冒烟测试：用 mock SFTP session 验证 lib/sftp-ops.js 的读写/建目录/删除/重命名/stat。
 // 运行： & "$env:DSH_NODE_EXECUTABLE" tests/smoke-sftp.mjs
 import assert from 'node:assert/strict'
-import { readFile, writeFile, mkdir, remove, rename, stat } from '../lib/sftp-ops.js'
+import { readFile, writeFile, mkdir, remove, rename, stat, chmod, chown, symlink, readlink } from '../lib/sftp-ops.js'
 
 // 内存文件树：path -> { buffer, mode, isDir }
 const files = new Map()
@@ -12,7 +12,7 @@ function statsFor(p) {
   if (!node) return null
   const mode = (node.isDir ? 0o040000 : 0o100000) | node.mode
   return {
-    mode, uid: 0, gid: 0, size: node.buffer ? node.buffer.length : 0,
+    mode, uid: node.uid ?? 0, gid: node.gid ?? 0, size: node.buffer ? node.buffer.length : 0,
     atime: 1700000000, mtime: 1700000000,
     isDirectory: () => !!node.isDir,
     isFile: () => !node.isDir,
@@ -95,6 +95,27 @@ const session = {
     const from = norm(oldP), to = norm(newP)
     if (!files.has(from)) return cb(new Error('ENOENT'))
     files.set(to, files.get(from)); files.delete(from); cb(null)
+  },
+  chmod(p, mode, cb) {
+    const node = files.get(norm(p))
+    if (!node) return cb(new Error('ENOENT'))
+    node.mode = mode; cb(null)
+  },
+  chown(p, uid, gid, cb) {
+    const node = files.get(norm(p))
+    if (!node) return cb(new Error('ENOENT'))
+    if (uid >= 0) node.uid = uid
+    if (gid >= 0) node.gid = gid
+    cb(null)
+  },
+  symlink(target, link, cb) {
+    files.set(norm(link), { buffer: null, mode: 0o777, isDir: false, linkTo: target })
+    cb(null)
+  },
+  readlink(p, cb) {
+    const node = files.get(norm(p))
+    if (!node || !node.linkTo) return cb(new Error('EINVAL'))
+    cb(null, node.linkTo)
   },
 }
 
@@ -184,5 +205,24 @@ r = await rename(session, '/source.txt', '/target.txt', { overwrite: true })
 assert.equal(r.overwrite, true)
 assert.equal((await readFile(session, '/target.txt')).content, 'new')
 ok('rename overwrite')
+
+// chmod
+r = await chmod(session, '/target.txt', 0o600)
+assert.equal(r.mode, '0600')
+assert.equal((await stat(session, '/target.txt')).mode, '0600')
+ok('chmod')
+
+// chown：-1 保持不变
+await chown(session, '/target.txt', 1000, -1)
+r = await stat(session, '/target.txt')
+assert.equal(r.uid, 1000)
+assert.equal(r.gid, 0, 'gid=-1 保持原值')
+ok('chown with -1 unchanged')
+
+// symlink + readlink
+r = await symlink(session, '/target.txt', '/link.txt')
+assert.equal(r.created, true)
+assert.equal((await readlink(session, '/link.txt')).target, '/target.txt')
+ok('symlink + readlink')
 
 console.log('\nALL OK -', results.length, 'checks passed')
