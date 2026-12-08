@@ -260,7 +260,7 @@
 
       // ---- 样式（组件内 <style>，卸载即移除，不污染全局） -----------------
       var CSS = [
-        '.dshssh{display:grid;gap:14px;max-width:820px;padding-left:2px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
+        '.dshssh{display:grid;gap:14px;max-width:820px;padding-left:8px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
         '.dshssh-card{border:1px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l));background:var(--dsw-alias-settings-card-fill,transparent);border-radius:12px;padding:14px;display:grid;gap:10px}',
         '.dshssh-h{font-size:14px;font-weight:600;margin:0}',
         '.dshssh-sub{color:var(--dsw-alias-label-secondary);font-size:12px;margin:0}',
