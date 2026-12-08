@@ -8,9 +8,8 @@
  *   组件从 props 拿 useSettings(selector) 读、save(draft, revision) 写。
  *   - defaultTtl：默认连接时限（30m / 1h / 6h / 1d / 自定义）
  *   - profiles：服务器档案（别名 → host / port / username / auth）
- * 凭据（密码 / 私钥 / 口令）在档案里直接填写，经 ctx.remote.credentials 存进
- * DSH 凭据服务（ref 空间），不写入配置、不回显明文；Host 侧 readCredential
- * 会把 ref 与 record 合并，会话里的 ssh_set_credential 仍然可用。
+ * UI：主机档案用列表展示，顶部「添加主机」按钮打开弹窗填写；凭据经
+ * ctx.remote.credentials 存进 DSH 凭据服务（ref 空间），不写入配置、不回显明文。
  *
  * 拿不到 React / configForms 时安静降级为只读提示，不拖垮宿主页面。
  * 文案走 Client locale service，中英双语，跟随 DSH 界面语言。
@@ -49,20 +48,21 @@
         defaultTtl: '默认连接时限',
         defaultTtlHint: '新连接的存活时间，可写 30m / 6h / 1d / 小时 / 分钟 / 天；最长 24 小时。连接后也可用 ssh_renew 单独续期。',
         presets: '快捷选择',
-        profiles: '服务器档案',
-        profilesHint: '档案让 Agent 用别名连接，不必每次给出主机和用户名。认证方式只决定类型，密码 / 私钥请在会话里用 ssh_set_credential 设置。',
-        noProfiles: '还没有档案。点「添加档案」新建一台服务器。',
-        addProfile: '添加档案',
+        profiles: '主机档案',
+        profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。点「添加主机」新建，点「编辑」修改档案和凭据。',
+        noProfiles: '还没有主机档案，点「添加主机」新建一台。',
+        addProfile: '添加主机',
+        edit: '编辑',
         remove: '删除',
-        fieldAlias: '别名',
-        fieldHost: '主机地址',
+        fieldAlias: '名称（别名）',
+        fieldHost: '地址（域名、IPv4 或 IPv6）',
         fieldPort: '端口',
         fieldUser: '用户名',
         fieldAuth: '认证方式',
         authPassword: '密码',
-        authKey: '私钥',
+        authKey: 'SSH 私钥',
         aliasPlaceholder: '例如 prod-web',
-        hostPlaceholder: '例如 10.0.0.5',
+        hostPlaceholder: '例如 server.example.com / 10.0.0.5',
         userPlaceholder: '例如 root',
         saving: '保存中…',
         save: '保存',
@@ -73,25 +73,31 @@
         loadFailed: '读取配置失败：%e',
         readonly: '当前配置不可写（只读或未连接宿主）。',
         loading: '正在读取配置…',
-        invalid: '请检查：别名 / 主机 / 用户名不能为空，端口需在 1–65535 之间，别名不能重复。',
+        invalid: '请检查：名称 / 地址 / 用户名不能为空，端口需在 1–65535 之间，名称不能重复。',
+        dupAlias: '名称「%a」已存在，请换一个。',
+        confirmDelete: '确认删除主机档案「%a」？',
         credSection: '登录凭据',
-        credHint: '凭据只存进 DSH 凭据服务，不写进配置、也不回显明文。请先填写并保存别名，再设置凭据。',
+        credHint: '凭据只存进 DSH 凭据服务，不写进配置、也不回显明文。留空表示不改动已保存的凭据。',
         credPassword: '密码',
         credPrivateKeyPath: '私钥文件路径',
         credPrivateKey: '私钥内容（PEM）',
         credPassphrase: '私钥口令',
         credSet: '保存',
         credClear: '清除',
-        credConfigured: '已配置（留空不改动）',
+        credConfigured: '已配置',
         credNotConfigured: '未配置',
-        credNeedAlias: '请先填写别名，再设置凭据。',
+        credNeedAlias: '请先填写名称，再设置凭据。',
         credSaved: '凭据已保存',
         credCleared: '凭据已清除',
         credWriteFailed: '凭据写入失败：%e',
         credUnavailable: '凭据服务不可用，请在会话里用 ssh_set_credential 设置。',
+        addHost: '添加主机',
+        editHost: '编辑主机',
+        cancel: '取消',
+        saveHost: '保存主机',
         summary: '默认时限 %t · %n 个档案',
         summaryNone: '未配置档案',
-         docs: '用法：在会话里用 ssh_connect / ssh_exec / ssh_sftp_* 工具，profile 填下面的别名。SFTP 支持列目录、上传下载、读、写、建目录、删除、重命名、stat。凭据也可在会话里用 ssh_set_credential 设置。',
+        docs: '用法：在会话里用 ssh_connect / ssh_exec / ssh_sftp_* 工具，profile 填下面的别名。SFTP 支持列目录、上传下载、读、写、建目录、删除、重命名、stat。凭据也可在会话里用 ssh_set_credential 设置。',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -99,20 +105,21 @@
         defaultTtl: 'Default connection TTL',
         defaultTtlHint: 'Lifetime of a new connection: 30m / 6h / 1d / hours / minutes / days; 24h max. Use ssh_renew to extend a live connection.',
         presets: 'Presets',
-        profiles: 'Server profiles',
-        profilesHint: 'Profiles let the Agent connect by alias instead of repeating host and username. Auth only records the type — set the password / key with ssh_set_credential in the session.',
-        noProfiles: 'No profiles yet. Click "Add profile" to create a server.',
-        addProfile: 'Add profile',
+        profiles: 'Hosts',
+        profilesHint: 'The Agent connects by alias. Click "Add host" to create one, "Edit" to change its profile and credentials.',
+        noProfiles: 'No hosts yet. Click "Add host" to create one.',
+        addProfile: 'Add host',
+        edit: 'Edit',
         remove: 'Remove',
-        fieldAlias: 'Alias',
-        fieldHost: 'Host',
+        fieldAlias: 'Name (alias)',
+        fieldHost: 'Address (domain, IPv4 or IPv6)',
         fieldPort: 'Port',
         fieldUser: 'Username',
         fieldAuth: 'Auth',
         authPassword: 'Password',
-        authKey: 'Private key',
+        authKey: 'SSH private key',
         aliasPlaceholder: 'e.g. prod-web',
-        hostPlaceholder: 'e.g. 10.0.0.5',
+        hostPlaceholder: 'e.g. server.example.com / 10.0.0.5',
         userPlaceholder: 'e.g. root',
         saving: 'Saving…',
         save: 'Save',
@@ -123,25 +130,31 @@
         loadFailed: 'Failed to read config: %e',
         readonly: 'Config is read-only (or host unavailable).',
         loading: 'Loading config…',
-        invalid: 'Check: alias / host / username must not be empty, port must be 1–65535, and aliases must be unique.',
+        invalid: 'Check: name / host / username must not be empty, port must be 1–65535, and aliases must be unique.',
+        dupAlias: 'Name "%a" already exists. Choose another.',
+        confirmDelete: 'Delete host "%a"?',
         credSection: 'Credentials',
-        credHint: 'Credentials go only to the DSH credential service — never into config, never echoed back. Save the alias first, then set credentials.',
+        credHint: 'Credentials go only to the DSH credential service — never into config, never echoed back. Leave blank to keep the saved value.',
         credPassword: 'Password',
         credPrivateKeyPath: 'Private key path',
         credPrivateKey: 'Private key (PEM)',
         credPassphrase: 'Key passphrase',
         credSet: 'Save',
         credClear: 'Clear',
-        credConfigured: 'Configured (leave blank to keep)',
+        credConfigured: 'Configured',
         credNotConfigured: 'Not configured',
-        credNeedAlias: 'Enter an alias before setting credentials.',
+        credNeedAlias: 'Enter a name before setting credentials.',
         credSaved: 'Credential saved',
         credCleared: 'Credential cleared',
         credWriteFailed: 'Failed to save credential: %e',
         credUnavailable: 'Credential service unavailable; use ssh_set_credential in the session instead.',
+        addHost: 'Add host',
+        editHost: 'Edit host',
+        cancel: 'Cancel',
+        saveHost: 'Save host',
         summary: 'TTL %t · %n profile(s)',
         summaryNone: 'No profiles configured',
-         docs: 'Usage: in a session call ssh_connect / ssh_exec / ssh_sftp_* with a profile alias below. SFTP covers list, upload/download, read, write, mkdir, remove, rename and stat. Credentials can also be set with ssh_set_credential in the session.',
+        docs: 'Usage: in a session call ssh_connect / ssh_exec / ssh_sftp_* with a profile alias below. SFTP covers list, upload/download, read, write, mkdir, remove, rename and stat. Credentials can also be set with ssh_set_credential in the session.',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
@@ -242,10 +255,12 @@
         '.dshssh-presets{display:flex;gap:6px;flex-wrap:wrap}',
         '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}',
         '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link)}',
-        '.dshssh-p{border:1px solid var(--dsw-alias-border-l);border-radius:10px;padding:10px;display:grid;gap:8px}',
-        '.dshssh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;max-width:700px}',
-        '.dshssh-f{display:grid;gap:3px}',
-        '.dshssh-f label{color:var(--dsw-alias-label-tertiary);font-size:11px}',
+        '.dshssh-hosts{display:grid;gap:8px}',
+        '.dshssh-host{border:1px solid var(--dsw-alias-border-l);border-radius:10px;padding:10px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+        '.dshssh-host-main{flex:1 1 220px;min-width:0}',
+        '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
+        '.dshssh-badge{font-size:10px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);color:var(--dsw-alias-label-secondary)}',
+        '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
         '.dshssh-btn{font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap}',
         '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}',
         '.dshssh-btn:disabled{opacity:.5;cursor:default}',
@@ -254,11 +269,17 @@
         '.dshssh-note[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 12%,transparent)}',
         '.dshssh-note[data-tone="err"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 12%,transparent)}',
         '.dshssh-summary{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dsw-alias-label-secondary)}',
-        '.dshssh-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;padding:1px 6px;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);user-select:all}',
-        '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;margin-top:2px;display:grid;gap:6px}',
-        '.dshssh-credrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}',
-        '.dshssh-credrow .dshssh-in{flex:0 1 260px}',
-        '.dshssh-configured{color:var(--dsw-alias-state-success-primary,#34c759);font-size:11px}',
+        '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45)}',
+        '.dshssh-modal-inner{width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:14px;padding:18px;display:grid;gap:12px;background:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff));color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l);box-shadow:0 12px 40px rgba(0,0,0,.28)}',
+        '.dshssh-modal-title{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:600;margin:0}',
+        '.dshssh-fields{display:grid;gap:10px}',
+        '.dshssh-fields-row{display:grid;grid-template-columns:3fr 1fr;gap:10px}',
+        '.dshssh-f{display:grid;gap:3px;min-width:0}',
+        '.dshssh-f label{color:var(--dsw-alias-label-tertiary);font-size:11px}',
+        '.dshssh-modal .dshssh-in{width:100%;box-sizing:border-box}',
+        '.dshssh-ta{font:inherit;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);min-height:72px;resize:vertical;width:100%;box-sizing:border-box}',
+        '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;display:grid;gap:8px}',
+        '.dshssh-configured{color:var(--dsw-alias-label-tertiary);font-size:11px}',
       ].join('\n')
       var cssInjected = false
       function ensureCss() {
@@ -268,99 +289,6 @@
         el.setAttribute('data-dshssh', '1')
         el.textContent = CSS
         ;(document.head || document.documentElement).appendChild(el)
-      }
-
-      function Field(p) {
-        return h('div', { className: 'dshssh-f' },
-          h('label', null, p.label),
-          h('input', {
-            className: 'dshssh-in', type: p.type || 'text', value: p.value,
-            placeholder: p.placeholder || '', disabled: !!p.disabled,
-            onChange: function (e) { p.onChange(e.target.value) },
-          }))
-      }
-
-      // 单个档案的凭据编辑：值只写进 DSH 凭据服务（ref 空间），不进配置草稿。
-      // 用 describe 拿 configured 状态，绝不读回明文。
-      function Credentials(p) {
-        var t = p.t, alias = p.alias, auth = p.auth, remote = p.remote
-        var info = p.info || {}, setInfo = p.setInfo, notice = p.notice
-        var useEffect = React.useEffect
-        var api = remote && remote.credentials
-        var names = refNames(alias)
-        var fields = auth === 'privateKey'
-          ? [
-              { key: 'passphrase', label: t('credPassphrase'), type: 'password' },
-              { key: 'privateKey', label: t('credPrivateKey'), type: 'password' },
-              { key: 'privateKeyPath', label: t('credPrivateKeyPath'), type: 'text' },
-            ]
-          : [{ key: 'password', label: t('credPassword'), type: 'password' }]
-
-        var refresh = function () {
-          if (!api || typeof api.describe !== 'function') return
-          var refs = fields.map(function (f) { return names[f.key] })
-          Promise.resolve(api.describe(refs)).then(function (response) {
-            var views = response && response.ok ? response.value : null
-            if (views && typeof views === 'object') setInfo(function (prev) {
-              var next = {}
-              Object.keys(prev || {}).forEach(function (k) { next[k] = prev[k] })
-              Object.keys(views).forEach(function (k) { next[k] = views[k] })
-              return next
-            })
-          }).catch(function () {})
-        }
-        useEffect(function () { refresh() }, [api, alias, auth])
-        var setValue = function (ref, value) {
-          if (!api || typeof api.set !== 'function') return
-          Promise.resolve(api.set(ref, value)).then(function () {
-            refresh()
-            notice({ tone: 'ok', text: t('credSaved') })
-          }).catch(function (e) {
-            notice({ tone: 'err', text: fmt(t('credWriteFailed'), { e: (e && e.message) || e }) })
-          })
-        }
-        var clearValue = function (ref) {
-          if (!api || typeof api.unset !== 'function') return
-          Promise.resolve(api.unset(ref)).then(function () {
-            refresh()
-            notice({ tone: 'ok', text: t('credCleared') })
-          }).catch(function (e) {
-            notice({ tone: 'err', text: fmt(t('credWriteFailed'), { e: (e && e.message) || e }) })
-          })
-        }
-
-        if (!alias.trim()) return h('div', { className: 'dshssh-hint' }, t('credNeedAlias'))
-        if (!api) return h('div', { className: 'dshssh-hint' }, t('credUnavailable'))
-
-        return h('div', { className: 'dshssh-cred' },
-          h('div', { className: 'dshssh-h' }, t('credSection')),
-          h('p', { className: 'dshssh-hint' }, t('credHint')),
-          fields.map(function (f) {
-            var ref = names[f.key]
-            var view = info[ref] || {}
-            return h('div', { className: 'dshssh-credrow', key: f.key },
-              h('span', { className: 'dshssh-lbl' }, f.label),
-              h('input', {
-                className: 'dshssh-in', type: f.type, defaultValue: '',
-                placeholder: view.configured ? t('credConfigured') : t('credNotConfigured'),
-                onKeyDown: function (e) {
-                  if (e.key === 'Enter' && e.target.value) { setValue(ref, e.target.value); e.target.value = '' }
-                },
-              }),
-              view.configured ? h('span', { className: 'dshssh-configured' }, '✓') : null,
-              h('button', {
-                type: 'button', className: 'dshssh-btn',
-                onClick: function (e) {
-                  var node = e.target.parentElement.querySelector('input')
-                  if (node && node.value) { setValue(ref, node.value); node.value = '' }
-                },
-              }, t('credSet')),
-              view.configured ? h('button', {
-                type: 'button', className: 'dshssh-btn', onClick: function () { clearValue(ref) },
-              }, t('credClear')) : null,
-            )
-          }),
-        )
       }
 
       // 从 slot 注入的 useSettings hook 读配置快照（selector 模式，等同 useSyncExternalStore）。
@@ -375,6 +303,116 @@
         var d = draftFrom(source && source.value)
         return h('div', { className: 'dshssh-summary' },
           d.rows.length ? fmt(t('summary'), { t: d.defaultTtl, n: d.rows.length }) : t('summaryNone'))
+      }
+
+      // 添加 / 编辑主机弹窗（纯渲染，表单状态由 Page 通过 editing 传入）。
+      function HostDialog(p) {
+        var t = p.t, e = p.editing
+        if (!e) return null
+        var f = e.fields, c = e.cred
+        var isNew = e.index < 0
+        var names = refNames(f.alias)
+        var configured = function (k) {
+          var v = p.credInfo[names[k]]
+          return !!(v && v.configured)
+        }
+        var credFields = f.auth === 'privateKey'
+          ? [
+              { key: 'privateKeyPath', label: t('credPrivateKeyPath'), type: 'text' },
+              { key: 'privateKey', label: t('credPrivateKey'), type: 'textarea' },
+              { key: 'passphrase', label: t('credPassphrase'), type: 'password' },
+            ]
+          : [{ key: 'password', label: t('credPassword'), type: 'password' }]
+
+        return h('div', {
+          className: 'dshssh-modal',
+          onMouseDown: function (ev) { if (ev.target === ev.currentTarget) p.onCancel() },
+        }, h('div', { className: 'dshssh-modal-inner' },
+          h('div', { className: 'dshssh-modal-title' },
+            h('span', null, isNew ? t('addHost') : t('editHost') + ' · ' + (f.alias || '')),
+          ),
+          h('div', { className: 'dshssh-fields' },
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('fieldAlias')),
+              h('input', {
+                className: 'dshssh-in', type: 'text', value: f.alias,
+                placeholder: t('aliasPlaceholder'),
+                onChange: function (ev) { p.setField('alias', ev.target.value) },
+              }),
+            ),
+            h('div', { className: 'dshssh-fields-row' },
+              h('div', { className: 'dshssh-f' },
+                h('label', null, t('fieldHost')),
+                h('input', {
+                  className: 'dshssh-in', type: 'text', value: f.host,
+                  placeholder: t('hostPlaceholder'),
+                  onChange: function (ev) { p.setField('host', ev.target.value) },
+                }),
+              ),
+              h('div', { className: 'dshssh-f' },
+                h('label', null, t('fieldPort')),
+                h('input', {
+                  className: 'dshssh-in', type: 'number', value: f.port,
+                  onChange: function (ev) { p.setField('port', ev.target.value) },
+                }),
+              ),
+            ),
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('fieldUser')),
+              h('input', {
+                className: 'dshssh-in', type: 'text', value: f.username,
+                placeholder: t('userPlaceholder'),
+                onChange: function (ev) { p.setField('username', ev.target.value) },
+              }),
+            ),
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('fieldAuth')),
+              h('select', {
+                className: 'dshssh-in', value: f.auth,
+                onChange: function (ev) { p.setField('auth', ev.target.value) },
+              },
+                h('option', { value: 'password' }, t('authPassword')),
+                h('option', { value: 'privateKey' }, t('authKey')),
+              ),
+            ),
+            h('div', { className: 'dshssh-cred' },
+              h('p', { className: 'dshssh-hint' }, t('credHint')),
+              credFields.map(function (cf) {
+                var ph = configured(cf.key) ? t('credConfigured') : t('credNotConfigured')
+                var input = cf.type === 'textarea'
+                  ? h('textarea', {
+                      className: 'dshssh-ta', value: c[cf.key] || '', placeholder: ph,
+                      onChange: function (ev) { p.setCred(cf.key, ev.target.value) },
+                    })
+                  : h('input', {
+                      className: 'dshssh-in', type: cf.type, value: c[cf.key] || '', placeholder: ph,
+                      onChange: function (ev) { p.setCred(cf.key, ev.target.value) },
+                    })
+                return h('div', { className: 'dshssh-f', key: cf.key },
+                  h('label', null, cf.label),
+                  input,
+                  configured(cf.key)
+                    ? h('span', { className: 'dshssh-configured' },
+                        t('credConfigured'),
+                        h('button', {
+                          type: 'button', className: 'dshssh-btn',
+                          onClick: function () { p.onClearCred(names[cf.key]) },
+                        }, t('credClear')),
+                      )
+                    : null,
+                )
+              }),
+            ),
+            e.err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, e.err) : null,
+          ),
+          h('div', { className: 'dshssh-row' },
+            h('button', {
+              type: 'button', className: 'dshssh-btn', 'data-primary': '1',
+              disabled: !p.writable, onClick: p.onSave,
+            }, t('saveHost')),
+            h('button', { type: 'button', className: 'dshssh-btn', onClick: p.onCancel }, t('cancel')),
+          ),
+        ))
       }
 
       function Page(p) {
@@ -398,59 +436,152 @@
         var msg = note[0], setMsg = note[1]
         var credInfoPair = useState({})
         var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
+        var editingPair = useState(null)
+        var editing = editingPair[0], setEditing = editingPair[1]
+
+        var api = remote && remote.credentials
+
+        var refresh = function () {
+          if (!api || typeof api.describe !== 'function') return
+          var refs = []
+          var collect = function (alias) {
+            var n = refNames(alias)
+            Object.keys(n).forEach(function (k) { refs.push(n[k]) })
+          }
+          draft.rows.forEach(function (r) { collect(r.alias) })
+          if (editing && editing.fields.alias.trim()) collect(editing.fields.alias)
+          if (!refs.length) return
+          Promise.resolve(api.describe(refs)).then(function (response) {
+            var views = response && response.ok ? response.value : null
+            if (views && typeof views === 'object') setCredInfo(function (prev) {
+              var next = {}
+              Object.keys(prev || {}).forEach(function (k) { next[k] = prev[k] })
+              Object.keys(views).forEach(function (k) { next[k] = views[k] })
+              return next
+            })
+          }).catch(function () {})
+        }
 
         // 宿主 revision 变化（外部保存 / 刷新）时同步草稿。
-        useEffect(function () {
-          setDraft(draftFrom(value))
-        }, [revision, status])
+        useEffect(function () { setDraft(draftFrom(value)) }, [revision, status])
+        useEffect(function () { refresh() }, [api, revision, editing && editing.fields.alias, draft.rows.length])
 
-        var setRow = function (i, key, val) {
-          setDraft(function (d) {
-            var rows = d.rows.slice()
+        var openAdd = function () {
+          setEditing({
+            index: -1,
+            fields: { alias: '', host: '', port: '22', username: '', auth: 'password' },
+            cred: {}, err: '',
+          })
+        }
+        var openEdit = function (i) {
+          var r = draft.rows[i]
+          setEditing({
+            index: i,
+            fields: { alias: r.alias, host: r.host, port: r.port, username: r.username, auth: r.auth },
+            cred: {}, err: '',
+          })
+        }
+        var patchEditing = function (mutate) {
+          setEditing(function (e) {
+            if (!e) return e
             var next = {}
-            Object.keys(rows[i]).forEach(function (k) { next[k] = rows[i][k] })
-            next[key] = val
-            rows[i] = next
-            return { defaultTtl: d.defaultTtl, rows: rows }
+            Object.keys(e).forEach(function (k) { next[k] = e[k] })
+            mutate(next)
+            return next
           })
         }
-        var addRow = function () {
-          setDraft(function (d) {
-            return {
-              defaultTtl: d.defaultTtl,
-              rows: d.rows.concat([{ alias: '', host: '', port: '22', username: '', auth: 'password' }]),
-            }
+        var setField = function (k, v) {
+          patchEditing(function (e) {
+            var f = {}
+            Object.keys(e.fields).forEach(function (x) { f[x] = e.fields[x] })
+            f[k] = v
+            e.fields = f
+            e.err = ''
           })
         }
-        var removeRow = function (i) {
-          setDraft(function (d) {
-            return { defaultTtl: d.defaultTtl, rows: d.rows.filter(function (_, n) { return n !== i }) }
+        var setCred = function (k, v) {
+          patchEditing(function (e) {
+            var c = {}
+            Object.keys(e.cred).forEach(function (x) { c[x] = e.cred[x] })
+            c[k] = v
+            e.cred = c
           })
         }
+
+        var fail = function (e) {
+          setMsg({ tone: 'err', text: fmt(t('saveFailed'), { e: (e && e.message) || e }) })
+        }
+        var applyDraft = function (nd, onOk) {
+          if (typeof save !== 'function') { setMsg({ tone: 'err', text: fmt(t('saveFailed'), { e: t('rejected') }) }); return }
+          var result = save(nd, revision)
+          if (result && typeof result.then === 'function') {
+            setMsg({ tone: '', text: t('saving') })
+            result.then(function (accepted) {
+              if (accepted === false) { setMsg({ tone: 'err', text: fmt(t('saveFailed'), { e: t('rejected') }) }); return }
+              setDraft(nd); onOk(); refresh()
+            }).catch(fail)
+          } else {
+            if (result === false) { setMsg({ tone: 'err', text: fmt(t('saveFailed'), { e: t('rejected') }) }); return }
+            setDraft(nd); onOk(); refresh()
+          }
+        }
+        var commitHost = function () {
+          if (!editing) return
+          var f = editing.fields
+          var alias = f.alias.trim(), host = f.host.trim(), username = f.username.trim()
+          var port = Number(f.port)
+          if (!alias || !host || !username || !Number.isInteger(port) || port < 1 || port > 65535) {
+            patchEditing(function (e) { e.err = t('invalid') })
+            return
+          }
+          var dup = draft.rows.some(function (r, i) { return i !== editing.index && r.alias.trim() === alias })
+          if (dup) {
+            patchEditing(function (e) { e.err = fmt(t('dupAlias'), { a: alias }) })
+            return
+          }
+          var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth }
+          var rows = draft.rows.slice()
+          if (editing.index >= 0) rows[editing.index] = newRow
+          else rows.push(newRow)
+          rows.sort(function (a, b) { return a.alias.localeCompare(b.alias) })
+          var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+
+          // 凭据即时写 ref 空间；留空不改动。
+          var names = refNames(alias)
+          var writes = []
+          Object.keys(editing.cred).forEach(function (k) {
+            var v = editing.cred[k]
+            if (v && api && typeof api.set === 'function') writes.push(Promise.resolve(api.set(names[k], v)))
+          })
+          Promise.all(writes).then(function () {
+            applyDraft(nd, function () { setEditing(null); setMsg({ tone: 'ok', text: t('saved') }) })
+          }).catch(function (e) {
+            setMsg({ tone: 'err', text: fmt(t('credWriteFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+        var removeHost = function (i) {
+          var alias = draft.rows[i].alias
+          try {
+            if (typeof window !== 'undefined' && window.confirm && !window.confirm(fmt(t('confirmDelete'), { a: alias }))) return
+          } catch (_) { /* confirm 不可用时直接删除 */ }
+          var rows = draft.rows.filter(function (_, n) { return n !== i })
+          var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var clearCred = function (ref) {
+          if (!api || typeof api.unset !== 'function') return
+          Promise.resolve(api.unset(ref)).then(function () {
+            refresh(); setMsg({ tone: 'ok', text: t('credCleared') })
+          }).catch(function (e) {
+            setMsg({ tone: 'err', text: fmt(t('credWriteFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+
         var dirty = !equalDraft(draft, base)
         var canSave = writable && typeof save === 'function' && dirty && validDraft(draft)
-
         var doSave = useCallback(function () {
           if (!canSave) return
-          setMsg({ tone: '', text: t('saving') })
-          try {
-            var result = save(draft, revision)
-            if (result && typeof result.then === 'function') {
-              result.then(function (accepted) {
-                setMsg(accepted === false
-                  ? { tone: 'err', text: fmt(t('saveFailed'), { e: t('rejected') }) }
-                  : { tone: 'ok', text: t('saved') })
-              }).catch(function (e) {
-                setMsg({ tone: 'err', text: fmt(t('saveFailed'), { e: (e && e.message) || e }) })
-              })
-            } else {
-              setMsg(result === false
-                ? { tone: 'err', text: fmt(t('saveFailed'), { e: t('rejected') }) }
-                : { tone: 'ok', text: t('saved') })
-            }
-          } catch (e) {
-            setMsg({ tone: 'err', text: fmt(t('saveFailed'), { e: (e && e.message) || e }) })
-          }
+          applyDraft(draft, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }, [canSave, draft, revision, save])
 
         if (status === 'loading') return h('div', { className: 'dshssh' }, h('p', { className: 'dshssh-hint' }, t('loading')))
@@ -490,41 +621,30 @@
           ),
 
           h('div', { className: 'dshssh-card' },
-            h('div', null,
-              h('div', { className: 'dshssh-h' }, t('profiles')),
-              h('p', { className: 'dshssh-hint' }, t('profilesHint')),
+            h('div', { className: 'dshssh-row' },
+              h('div', null,
+                h('div', { className: 'dshssh-h' }, t('profiles')),
+                h('p', { className: 'dshssh-hint' }, t('profilesHint')),
+              ),
+              writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: openAdd }, t('addProfile')) : null,
             ),
             draft.rows.length === 0
               ? h('p', { className: 'dshssh-hint' }, t('noProfiles'))
-              : draft.rows.map(function (r, i) {
-                return h('div', { className: 'dshssh-p', key: i },
-                  h('div', { className: 'dshssh-grid' },
-                    Field({ label: t('fieldAlias'), value: r.alias, placeholder: t('aliasPlaceholder'), disabled: !writable, onChange: function (v) { setRow(i, 'alias', v) } }),
-                    Field({ label: t('fieldHost'), value: r.host, placeholder: t('hostPlaceholder'), disabled: !writable, onChange: function (v) { setRow(i, 'host', v) } }),
-                    Field({ label: t('fieldPort'), value: r.port, type: 'number', disabled: !writable, onChange: function (v) { setRow(i, 'port', v) } }),
-                    Field({ label: t('fieldUser'), value: r.username, placeholder: t('userPlaceholder'), disabled: !writable, onChange: function (v) { setRow(i, 'username', v) } }),
-                    h('div', { className: 'dshssh-f' },
-                      h('label', null, t('fieldAuth')),
-                      h('select', {
-                        className: 'dshssh-in', value: r.auth, disabled: !writable,
-                        onChange: function (e) { setRow(i, 'auth', e.target.value) },
-                      },
-                        h('option', { value: 'password' }, t('authPassword')),
-                        h('option', { value: 'privateKey' }, t('authKey')),
-                      )),
-                  ),
-                  writable ? h('div', { className: 'dshssh-row' },
-                    h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeRow(i) } }, t('remove')),
-                  ) : null,
-                  writable ? h(Credentials, {
-                    t: t, alias: r.alias, auth: r.auth, remote: remote,
-                    info: credInfo, setInfo: setCredInfo, notice: setMsg,
-                  }) : null,
-                )
-              }),
-            writable ? h('div', { className: 'dshssh-row' },
-              h('button', { type: 'button', className: 'dshssh-btn', onClick: addRow }, t('addProfile')),
-            ) : null,
+              : h('div', { className: 'dshssh-hosts' }, draft.rows.map(function (r, i) {
+                  return h('div', { className: 'dshssh-host', key: i },
+                    h('div', { className: 'dshssh-host-main' },
+                      h('div', { className: 'dshssh-host-title' },
+                        h('span', null, r.alias),
+                        h('span', { className: 'dshssh-badge' }, r.auth === 'privateKey' ? t('authKey') : t('authPassword')),
+                      ),
+                      h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
+                    ),
+                    writable ? h('div', { className: 'dshssh-row' },
+                      h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')),
+                      h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')),
+                    ) : null,
+                  )
+                })),
           ),
 
           h('p', { className: 'dshssh-hint' }, t('docs')),
@@ -539,6 +659,14 @@
               onClick: function () { setDraft(base); setMsg(null) },
             }, t('reset')),
           ) : h('p', { className: 'dshssh-hint' }, t('readonly')),
+
+          editing ? h(HostDialog, {
+            t: t, editing: editing, credInfo: credInfo, writable: writable,
+            setField: setField, setCred: setCred,
+            onSave: commitHost,
+            onCancel: function () { setEditing(null); setMsg(null) },
+            onClearCred: clearCred,
+          }) : null,
         )
       }
 
