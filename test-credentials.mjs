@@ -76,4 +76,15 @@ console.log('refNamesFor OK', n1.password)
   console.log('delete OK')
 }
 
+// 7. listCredentialAliases 同时列出 record 与 ref（GUI 写入）的档案
+{
+  const c = makeCred({
+    refs: { DSH_SSH_GUI_HOST_PASSWORD: 'pw' },
+    records: { 'dsh-ssh/profile-cli-host': { kind: 'grant', payload: { password: 'p' } } },
+  })
+  const got = await listCredentialAliases(c, ['gui-host', 'cli-host', 'empty-host'])
+  assert.deepEqual(new Set(got), new Set(['gui-host', 'cli-host']))
+  console.log('list ref+record OK', got)
+}
+
 console.log('ALL PASS')
