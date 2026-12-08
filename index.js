@@ -5,6 +5,8 @@ import z from '@deepseek-ai/schemastery'
 import { ConnectionManager } from './lib/manager.js'
 import { parseProfiles } from './lib/profiles.js'
 import { createTools } from './lib/tools.js'
+import { createBackupService } from './lib/backup-service.js'
+import { registerBackupRoutes } from './lib/backup-routes.js'
 
 export const inject = ['tools', 'credentials']
 
@@ -59,12 +61,37 @@ export function apply(ctx, config) {
 
   const manager = new ConnectionManager({ defaultTtl: getDefaultTtl })
 
+  // 备份服务：把"读配置 + 读明文凭据 + 写配置 + 写凭据"集中到 Host 侧，
+  // Agent 工具与 GUI（经后续注册的 Remote）共用同一实现。
+  const editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined
+  const entry = ctx.fiber?.entry
+  const setConfig = async (next) => {
+    if (!editor || entry === undefined) throw new Error('当前 profile 无法保存配置（configEditor 不可用）')
+    await editor.edit(entry, (current) => ({ ...current, defaultTtl: next.defaultTtl, profiles: next.profiles }))
+  }
+  const backupService = createBackupService({
+    credentials: ctx.credentials,
+    getConfig: () => ({ defaultTtl: getDefaultTtl(), profiles: live(config?.profiles, {}) }),
+    setConfig,
+  })
+
+  // GUI 配置卡通过同源 webServer 路由调用备份服务（明文凭据只在 Host 流转）。
+  // webServer 是可选服务，缺失时 GUI 备份不可用但不影响 Agent 工具。
+  let webServer
+  try {
+    webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+  } catch {
+    webServer = undefined
+  }
+  registerBackupRoutes(ctx, backupService, webServer)
+
   for (const tool of createTools({
     manager,
     getProfiles,
     getDefaultTtl,
     credentials: ctx.credentials,
     resolveLocalPath: makeLocalPathResolver(ctx),
+    backupService,
   })) {
     ctx.effect(() => ctx.tools.register(tool))
   }

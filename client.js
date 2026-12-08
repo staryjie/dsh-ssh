@@ -108,6 +108,27 @@
         summary: '默认时限 %t · %n 个档案',
         summaryNone: '未配置档案',
         docs: '用法：在会话里用 ssh_connect / ssh_exec / ssh_sftp_* 工具，profile 填下面的别名。SFTP 支持列目录、上传下载、读、写、建目录、删除、重命名、stat。凭据也可在会话里用 ssh_set_credential 设置。',
+        backupTitle: '配置备份 / 恢复',
+        backupHint: '导出会把主机档案和已保存的凭据加密打包成一个文件；明文凭据不会离开宿主。导入采用合并策略：同名档案覆盖、新档案追加、本机多出的保留。',
+        backupPassword: '备份密码（至少 6 位）',
+        backupExport: '导出备份文件',
+        backupExporting: '正在导出…',
+        backupExported: '备份已生成并开始下载',
+        backupImportLabel: '备份文件内容（或选择文件）',
+        backupChooseFile: '选择备份文件',
+        backupPreview: '预览',
+        backupPreviewing: '正在预览…',
+        backupPreviewInfo: '备份：%n 个档案 · 导出于 %d · %c',
+        backupWithCreds: '含加密凭据',
+        backupNoCreds: '不含凭据',
+        backupDoImport: '导入并合并',
+        backupImporting: '正在导入…',
+        backupImported: '导入完成：%n 个档案，写入 %w 项凭据',
+        backupNeedPassword: '请填写至少 6 位的备份密码',
+        backupNeedText: '请选择备份文件或粘贴备份内容',
+        backupNeedPreviewPw: '此备份含加密凭据，预览与导入都需要备份密码',
+        backupFailed: '备份操作失败：%e',
+        backupReloadHint: '配置已更新；新档案会在下次打开此页时显示。',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -168,6 +189,27 @@
         summary: 'TTL %t · %n profile(s)',
         summaryNone: 'No profiles configured',
         docs: 'Usage: in a session call ssh_connect / ssh_exec / ssh_sftp_* with a profile alias below. SFTP covers list, upload/download, read, write, mkdir, remove, rename and stat. Credentials can also be set with ssh_set_credential in the session.',
+        backupTitle: 'Backup / restore',
+        backupHint: 'Export bundles host profiles and saved credentials into one encrypted file; plaintext credentials never leave the host. Import merges: same-name profiles are replaced, new ones appended, extra local ones kept.',
+        backupPassword: 'Backup password (at least 6 characters)',
+        backupExport: 'Export backup file',
+        backupExporting: 'Exporting…',
+        backupExported: 'Backup generated and download started',
+        backupImportLabel: 'Backup file content (or choose a file)',
+        backupChooseFile: 'Choose backup file',
+        backupPreview: 'Preview',
+        backupPreviewing: 'Previewing…',
+        backupPreviewInfo: 'Backup: %n profile(s) · exported %d · %c',
+        backupWithCreds: 'with encrypted credentials',
+        backupNoCreds: 'no credentials',
+        backupDoImport: 'Import and merge',
+        backupImporting: 'Importing…',
+        backupImported: 'Imported: %n profile(s), %w credential(s) written',
+        backupNeedPassword: 'Enter a backup password of at least 6 characters',
+        backupNeedText: 'Choose a backup file or paste its content',
+        backupNeedPreviewPw: 'This backup contains encrypted credentials; preview and import need the backup password',
+        backupFailed: 'Backup operation failed: %e',
+        backupReloadHint: 'Config updated; new profiles appear the next time this page opens.',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
@@ -191,6 +233,40 @@
         return String(tpl).replace(/%(\w+)/g, function (m, k) {
           return vars[k] == null ? m : String(vars[k])
         })
+      }
+
+      // ---- 备份：同源调用 Host 注册的 webServer 路由（owner 权限） ---------
+      var BACKUP_EXPORT_PATH = '/dsh-ssh/backup/export'
+      var BACKUP_PREVIEW_PATH = '/dsh-ssh/backup/preview'
+      var BACKUP_IMPORT_PATH = '/dsh-ssh/backup/import'
+      function backupPost(path, body, onOk, onErr) {
+        if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
+        fetch(path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }).then(function (r) {
+          return r.json().catch(function () { return null }).then(function (data) {
+            if (!r.ok || !data || !data.ok) {
+              var msg = data && data.message ? data.message : ('HTTP ' + r.status)
+              throw new Error(msg)
+            }
+            return data
+          })
+        }).then(onOk).catch(onErr)
+      }
+      function backupDownload(text, filename) {
+        var blob = new Blob([text], { type: 'application/json;charset=utf-8' })
+        var url = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : null
+        if (!url || typeof document === 'undefined') return
+        var a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        if (document.body) document.body.appendChild(a)
+        a.click()
+        if (a.parentNode) a.parentNode.removeChild(a)
+        setTimeout(function () { try { URL.revokeObjectURL(url) } catch (_) {} }, 2000)
       }
 
       // ---- 配置草稿：settings snapshot.value = { defaultTtl, profiles } ----
@@ -260,7 +336,7 @@
 
       // ---- 样式（组件内 <style>，卸载即移除，不污染全局） -----------------
       var CSS = [
-        '.dshssh{display:grid;gap:14px;max-width:820px;padding-left:8px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
+        '.dshssh{display:grid;gap:14px;max-width:820px;padding:8px 0 0 8px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}',
         '.dshssh-card{border:1px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l));background:var(--dsw-alias-settings-card-fill,transparent);border-radius:12px;padding:14px;display:grid;gap:10px}',
         '.dshssh-h{font-size:14px;font-weight:600;margin:0}',
         '.dshssh-sub{color:var(--dsw-alias-label-secondary);font-size:12px;margin:0}',
@@ -460,6 +536,16 @@
         var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
         var editingPair = useState(null)
         var editing = editingPair[0], setEditing = editingPair[1]
+        var bkPair = useState({ password: '', text: '', busy: '', info: null, fileName: '' })
+        var bk = bkPair[0], setBk = bkPair[1]
+        var patchBk = function (patch) {
+          setBk(function (prev) {
+            var next = {}
+            Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+            Object.keys(patch).forEach(function (k) { next[k] = patch[k] })
+            return next
+          })
+        }
 
         var api = remote && remote.credentials
 
@@ -599,6 +685,53 @@
           })
         }
 
+        // ---- 备份操作 -------------------------------------------------------
+        var bkFail = function (e) {
+          patchBk({ busy: '' })
+          setMsg({ tone: 'err', text: fmt(t('backupFailed'), { e: (e && e.message) || e }) })
+        }
+        var doBackupExport = function () {
+          if (!bk.password || bk.password.length < 6) { setMsg({ tone: 'err', text: t('backupNeedPassword') }); return }
+          patchBk({ busy: 'export' })
+          setMsg(null)
+          backupPost(BACKUP_EXPORT_PATH, { password: bk.password }, function (data) {
+            var stamp = new Date().toISOString().slice(0, 10)
+            backupDownload(data.text, 'dsh-ssh-backup-' + stamp + '.json')
+            patchBk({ busy: '' })
+            setMsg({ tone: 'ok', text: t('backupExported') })
+          }, bkFail)
+        }
+        var doBackupPreview = function () {
+          if (!bk.text || !bk.text.trim()) { setMsg({ tone: 'err', text: t('backupNeedText') }); return }
+          patchBk({ busy: 'preview', info: null })
+          setMsg(null)
+          backupPost(BACKUP_PREVIEW_PATH, { backup: bk.text, password: bk.password || undefined }, function (data) {
+            patchBk({ busy: '', info: { profileCount: data.profileCount, exportedAt: data.exportedAt, hasCredentials: data.hasCredentials } })
+          }, bkFail)
+        }
+        var doBackupImport = function () {
+          if (!bk.text || !bk.text.trim()) { setMsg({ tone: 'err', text: t('backupNeedText') }); return }
+          if (bk.info && bk.info.hasCredentials && (!bk.password || bk.password.length < 6)) {
+            setMsg({ tone: 'err', text: t('backupNeedPreviewPw') }); return
+          }
+          patchBk({ busy: 'import' })
+          setMsg(null)
+          backupPost(BACKUP_IMPORT_PATH, { backup: bk.text, password: bk.password || undefined }, function (data) {
+            patchBk({ busy: '', info: null, text: '', fileName: '' })
+            setMsg({ tone: 'ok', text: fmt(t('backupImported'), { n: data.profileCount, w: (data.credentialsWritten || []).length }) + ' ' + t('backupReloadHint') })
+          }, bkFail)
+        }
+        var onBackupFile = function (ev) {
+          var file = ev && ev.target && ev.target.files && ev.target.files[0]
+          if (!file) return
+          var reader = new FileReader()
+          reader.onload = function () {
+            patchBk({ text: String(reader.result || ''), fileName: file.name, info: null })
+          }
+          reader.onerror = function () { setMsg({ tone: 'err', text: fmt(t('backupFailed'), { e: 'file read error' }) }) }
+          reader.readAsText(file)
+        }
+
         var dirty = !equalDraft(draft, base)
         var canSave = writable && typeof save === 'function' && dirty && validDraft(draft)
         var doSave = useCallback(function () {
@@ -661,6 +794,56 @@
                     ) : null,
                   )
                 })),
+          ),
+
+          h('div', { className: 'dshssh-card' },
+            h('div', null,
+              h('div', { className: 'dshssh-h' }, t('backupTitle')),
+              h('p', { className: 'dshssh-hint' }, t('backupHint')),
+            ),
+            h('div', { className: 'dshssh-row' },
+              h('input', {
+                className: 'dshssh-in', type: 'password', value: bk.password,
+                placeholder: t('backupPassword'),
+                onChange: function (ev) { patchBk({ password: ev.target.value }) },
+              }),
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: bk.busy === 'export',
+                onClick: doBackupExport,
+              }, bk.busy === 'export' ? t('backupExporting') : t('backupExport')),
+            ),
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('backupImportLabel')),
+              h('textarea', {
+                className: 'dshssh-ta', value: bk.text,
+                onChange: function (ev) { patchBk({ text: ev.target.value, info: null }) },
+              }),
+            ),
+            h('div', { className: 'dshssh-row' },
+              h('label', { className: 'dshssh-btn' },
+                t('backupChooseFile'),
+                h('input', {
+                  type: 'file', accept: '.json,application/json',
+                  style: { display: 'none' }, onChange: onBackupFile,
+                }),
+              ),
+              bk.fileName ? h('span', { className: 'dshssh-configured' }, bk.fileName) : null,
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: bk.busy === 'preview',
+                onClick: doBackupPreview,
+              }, bk.busy === 'preview' ? t('backupPreviewing') : t('backupPreview')),
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: bk.busy === 'import',
+                onClick: doBackupImport,
+              }, bk.busy === 'import' ? t('backupImporting') : t('backupDoImport')),
+            ),
+            bk.info ? h('p', { className: 'dshssh-hint' },
+              fmt(t('backupPreviewInfo'), {
+                n: bk.info.profileCount,
+                d: bk.info.exportedAt || '-',
+                c: bk.info.hasCredentials ? t('backupWithCreds') : t('backupNoCreds'),
+              }),
+            ) : null,
           ),
 
           h('p', { className: 'dshssh-hint' }, t('docs')),
