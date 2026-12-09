@@ -20,7 +20,8 @@
     "icon.svg",
     "README.md",
     "DEVELOPMENT.md",
-    "TROUBLESHOOTING.md"
+    "TROUBLESHOOTING.md",
+    "docs"
   ],
   "engines": {
     "dsh": "^0.2.3-alpha.3"
