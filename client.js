@@ -429,6 +429,7 @@
         '.dshssh-f label{color:var(--dsw-alias-label-tertiary);font-size:11px}',
         '.dshssh-modal .dshssh-in{width:100%;box-sizing:border-box}',
         '.dshssh-ta{font:inherit;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);min-height:72px;resize:vertical;width:100%;box-sizing:border-box}',
+        '.dshssh-bk-ta{border-color:var(--dsw-alias-label-primary,#333)}',
         '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;display:grid;gap:8px}',
         '.dshssh-configured{color:var(--dsw-alias-label-tertiary);font-size:11px}',
         '.dshssh-head{justify-content:space-between;flex-wrap:nowrap;gap:12px}',
@@ -924,7 +925,7 @@
             h('div', { className: 'dshssh-f' },
               h('label', null, t('backupImportLabel')),
               h('textarea', {
-                className: 'dshssh-ta', value: bk.text,
+                className: 'dshssh-ta dshssh-bk-ta', value: bk.text,
                 onChange: function (ev) { patchBk({ text: ev.target.value, info: null }) },
               }),
             ),
