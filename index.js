@@ -8,6 +8,7 @@ import { createTools } from './lib/tools.js'
 import { createBackupService } from './lib/backup-service.js'
 import { registerBackupRoutes } from './lib/backup-routes.js'
 import { registerConnectionRoutes } from './lib/connection-routes.js'
+import { createRemoteAccessSection } from './lib/prompt.js'
 
 export const inject = ['tools', 'credentials']
 
@@ -53,6 +54,14 @@ function makeLocalPathResolver(ctx) {
 }
 
 export function apply(ctx, config) {
+  // 给 Agent 注入「远程主机访问优先用 ssh_* 工具」的系统提示段。
+  // systemPrompt 是可选服务（旧版 DSH 可能没有），缺失时仅跳过引导，不影响工具本身。
+  // section() 返回 Cordis disposer，交给 ctx.effect 在插件卸载时回收。
+  const systemPrompt = typeof ctx.get === 'function' ? ctx.get('systemPrompt') : undefined
+  if (systemPrompt && typeof systemPrompt.section === 'function') {
+    ctx.effect(() => systemPrompt.section(createRemoteAccessSection()))
+  }
+
   // 用 getter 实时读，GUI 保存后 Agent 下一次调用立刻用到新档案 / 新时限。
   const getProfiles = () => parseProfiles({ profiles: live(config?.profiles, {}) })
   const getDefaultTtl = () => {
