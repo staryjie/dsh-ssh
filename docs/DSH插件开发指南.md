@@ -1,6 +1,6 @@
 # DSH Desktop 插件开发指南
 
-> 本指南以 **`@local/dsh-ssh`（SSH/SFTP 插件）从零到 v0.3.1 的真实开发过程**为线索，提炼可复用的 DSH Desktop 插件开发范式、契约与避坑清单。文中的代码、路径、事故均来自该插件的实际迭代；与之配套的还有本仓库的 [README.md](../README.md)（使用者视角）、[DEVELOPMENT.md](../DEVELOPMENT.md)（本插件维护说明）与 [TROUBLESHOOTING.md](../TROUBLESHOOTING.md)。
+> 本指南以 **`@staryjie/dsh-ssh`（SSH/SFTP 插件）从零到 v0.3.1 的真实开发过程**为线索，提炼可复用的 DSH Desktop 插件开发范式、契约与避坑清单。文中的代码、路径、事故均来自该插件的实际迭代；与之配套的还有本仓库的 [README.md](../README.md)（使用者视角）、[DEVELOPMENT.md](../DEVELOPMENT.md)（本插件维护说明）与 [TROUBLESHOOTING.md](../TROUBLESHOOTING.md)。
 >
 > 目标是让你照着做就能装得上、跑得起来、改得动，并且不重踩那些会让整个桌面进程崩掉的坑。
 
@@ -63,7 +63,7 @@ dsh-ssh/
 
 ```jsonc
 {
-  "name": "@local/dsh-ssh",
+  "name": "@staryjie/dsh-ssh",
   "version": "0.3.1",
   "private": true,
   "type": "module",                 // 纯 ESM
@@ -255,7 +255,7 @@ Client 是静态 bundle，走 `__ModuleLoader__` 契约：
   var Loader = typeof window !== 'undefined' ? window.__ModuleLoader__ : null
   if (!Loader || typeof Loader.load !== 'function') return
   Loader.load({
-    id: '@local/dsh-ssh',
+    id: '@staryjie/dsh-ssh',
     factory: function (require) {
       var opt = (id) => { try { return require(id) } catch (_) { return null } }
       var React = opt('react')
@@ -355,7 +355,7 @@ export function registerBackupRoutes(ctx, backupService, webServer) {
 | `client.js`（浏览器侧） | Client HMR 到达已打开页面 | 不用，**刷新页面**即可 |
 | locale / 文档 | 随 bundle 更新 | 视加载面，刷新或重启 |
 
-**generation 快照坑**：profile 实际加载的是 `.generations/live/local+dsh-ssh+<版本>+<hash>/node_modules/@local/dsh-ssh/` 下的一份**快照**，不是你工作区里的源文件。直接改工作区不会改变已装的那份。
+**generation 快照坑**：profile 实际加载的是 `.generations/live/staryjie+dsh-ssh+<版本>+<hash>/node_modules/@staryjie/dsh-ssh/` 下的一份**快照**，不是你工作区里的源文件。直接改工作区不会改变已装的那份。
 
 本插件的实战做法：
 

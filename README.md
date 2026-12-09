@@ -50,7 +50,7 @@
 ```yaml
 - insert:
     - id: dsh-ssh
-      name: '@local/dsh-ssh'
+      name: '@staryjie/dsh-ssh'
       config:
         defaultTtl: 6h
         profiles:

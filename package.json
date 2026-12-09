@@ -1,5 +1,5 @@
 {
-  "name": "@local/dsh-ssh",
+  "name": "@staryjie/dsh-ssh",
   "version": "0.3.3",
   "private": true,
   "type": "module",
