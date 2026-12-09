@@ -1,6 +1,6 @@
 # 开发文档
 
-面向维护者：说明项目结构、如何本地验证、如何把改动装进 DSH、以及几条必须遵守的契约。使用者请看根目录 [README.md](../README.md)。
+面向维护者：说明项目结构、如何本地验证、如何把改动装进 DSH、以及几条必须遵守的契约。使用者请看根目录 [README.md](../README.md)；想系统了解 DSH 插件开发的通用范式与踩坑史，请看 [DSH 插件开发指南](docs/DSH插件开发指南.md)。
 
 ## 项目结构
 
@@ -19,8 +19,9 @@ dsh-ssh/
 │   ├── profiles.js          主机档案解析与校验
 │   ├── backup.js            备份包加密/解密纯函数（AES-256-GCM）
 │   ├── backup-service.js    Host 侧备份服务：读配置+明文凭据、写回
-│   └── backup-routes.js     同源 webServer 路由，供 GUI 调备份服务
-├── tests/                   冒烟测试（不需要真实服务器）
+│   ├── backup-routes.js     同源 webServer 路由，供 GUI 调备份服务
+│   ├── connection-routes.js 同源 webServer 路由，供右侧栏查会话连接/续期/断开
+├── tests/smoke-*.mjs         4 个冒烟测试（凭据/连接/SFTP/工具边界）
 ├── scripts/check-integrity.ps1   Windows 完整性标签自检
 └── scripts/README.md
 ```
@@ -37,10 +38,13 @@ dsh-ssh/
 1. **凭据键必须是 `<scope>/<id>`，两段都匹配 `^[a-z][a-z0-9-]*$`。** `lib/credentials.js` 用 `keyFor()` 把别名规范化（`dsh-ssh/profile-<slug>`）。曾因写成 `dsh-ssh:profile:xxx`（冒号）导致 DSH 启动时凭据服务抛错，连带 7 个插件无法激活、整个桌面进程起不来。新增任何凭据写入路径都必须走 `keyFor()`。
 2. **配置 schema 的字段必须 `.volatile()`。** `index.js` 的 `Config`（`defaultTtl`、`profiles`）都带 volatile：一是让「插件/扩展」页渲染可写配置卡，二是保存后无需重挂插件即可生效（`apply` 里用 getter 实时读）。
 3. **本机路径限制在会话工作区内。** `makeLocalPathResolver()` 解析 upload/download 的本机路径，`..` 越界一律拒绝；`workingDirectory` 服务缺失时回退进程 cwd 但仍做校验。
+4. **连接必须有归属、且全程有生命期监听。** 每条连接都必须带 `agentId`（无主连接被拒）；`client` 创建起就挂 `error`/`close` 监听，避免 keepalive 超时等异步错误没人接而拖垮宿主。断开连接时销毁其上仍在运行的 exec 流并打 `__dshAborted` 标记，中断的 exec 返回 `signal: 'aborted'` 而不是伪装成成功。
+5. **两套凭据空间的写入要真正生效。** GUI 写 ref 空间、Agent 工具 `ssh_set_credential` 写 record 空间，而 `readCredential()` 里 ref 优先。因此 `writeCredential()` 写完 record 后必须 `unset` 同名 ref，否则工具写入会被旧 ref 盖住、写而不生效。备份导入恢复凭据同理。
+6. **client.js 的按钮配色与瞬时提示。** 按钮基础类 `.dshssh-btn` 定义在状态色类之后，单类选择器同权重会被后者覆盖——续期/断开配色必须用双类 `.dshssh-btn.dshssh-renew` / `.dshssh-btn.dshssh-stop` 提高权重，且配置卡与右侧栏面板都要挂对应类。续期/断开后的「已续期 / 已断开」提示用 `flashMsg()`：3 秒后以函数式 setState 按引用相等清自己那条（`prev === obj ? null : prev`），避免误清期间触发的保存/备份提示。实时倒计时文案用 locale key `connLease`（`租期还剩 %t`），中英两处都要加。
 
 ## 本地验证
 
-用真正的 node 做语法检查和测试。注意环境变量 `$env:DSH_NODE_EXECUTABLE` 指向 `DSH Desktop.exe`（Electron 主程序），它的 `--check` **无效**；真正可用的 node 在 `C:\Users\stary\AppData\Roaming\dsh-desktop\harness\.desktop-bin\node.cmd`（或系统 `D:\nodejs\node.exe`）。
+用真正的 node 做语法检查和测试。`$env:DSH_NODE_EXECUTABLE` 指向 `DSH Desktop.exe`，实测其 `--check` / `--version` 会透传给内置 Node（v24.x），可直接用于语法检查；若某环境不透传，改用 `C:\Users\stary\AppData\Roaming\dsh-desktop\harness\.desktop-bin\node.cmd` 或系统 `D:\nodejs\node.exe`。
 
 ```powershell
 $NODE = 'C:\Users\stary\AppData\Roaming\dsh-desktop\harness\.desktop-bin\node.cmd'
@@ -54,7 +58,17 @@ Get-ChildItem lib\*.js | ForEach-Object { & $NODE --check $_.FullName }
 & $NODE tests/smoke-tools-boundary.mjs
 ```
 
-四个测试覆盖：凭据键格式与别名规范化、连接 TTL/隔离/上限、SFTP 操作、工具层安全边界（跨 Agent 隔离、凭据删除后拒绝、路径越界）。全部 `PASS` / `ALL OK` 才算过。
+当前有两套测试，共 10 个文件，全部需要 `PASS` / `ALL OK` 才算过：
+
+- `tests/smoke-*.mjs`（4 个）：凭据键格式与别名规范化、连接 TTL/隔离/上限、SFTP 操作、工具层安全边界（跨 Agent 隔离、凭据删除后拒绝、路径越界）。
+- 根目录 `test-*.mjs`（6 个）：备份格式/加密、备份服务合并与密码守卫、备份路由（超限/非法 JSON 区分）、连接路由（sessionId 归属）、凭据 ref+record 双空间、GUI 与 Host 的 TTL/别名口径对齐。
+
+一行跑全部：
+
+```powershell
+$NODE = $env:DSH_NODE_EXECUTABLE
+Get-ChildItem tests\smoke-*.mjs, test-*.mjs | ForEach-Object { & $NODE $_.FullName }
+```
 
 改完 README 里的数字（工具数、时限、上限）记得同步核对 `grep name: 'ssh_' lib/tools.js` 的实际计数，避免文档与代码不符。
 

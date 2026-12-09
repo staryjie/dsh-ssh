@@ -7,6 +7,7 @@ import { parseProfiles } from './lib/profiles.js'
 import { createTools } from './lib/tools.js'
 import { createBackupService } from './lib/backup-service.js'
 import { registerBackupRoutes } from './lib/backup-routes.js'
+import { registerConnectionRoutes } from './lib/connection-routes.js'
 
 export const inject = ['tools', 'credentials']
 
@@ -84,6 +85,8 @@ export function apply(ctx, config) {
     webServer = undefined
   }
   registerBackupRoutes(ctx, backupService, webServer)
+  // 右侧栏连接面板：同一 webServer 上注册连接列表/续期/断开路由。
+  registerConnectionRoutes(ctx, manager, webServer)
 
   for (const tool of createTools({
     manager,

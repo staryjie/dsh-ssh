@@ -47,6 +47,9 @@
       var CONFIG_ID = 'dsh-ssh' // cordis.patch.yml 里的 insert.id
       var SLOT = 'plugins.bundle.config'
       var TAB_KIND = 'dsh-ssh-config'
+      var CONN_KEY = '@local/dsh-ssh/connections'
+      var CONN_TAB_KIND = 'dsh-ssh-connections'
+      var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -129,6 +132,24 @@
         backupNeedPreviewPw: '此备份含加密凭据，预览与导入都需要备份密码',
         backupFailed: '备份操作失败：%e',
         backupReloadHint: '配置已更新；新档案会在下次打开此页时显示。',
+        // 会话联动的连接面板
+        connTitle: '当前会话的连接',
+        connEmpty: '本会话还没有活跃连接。在会话里用 ssh_connect 连接服务器后，这里会实时显示。',
+        connNoSession: '未获取到会话身份，无法列出连接。',
+        connLoadFailed: '读取连接失败：%e',
+        connRenew: '续期',
+        connDisconnect: '断开',
+        connRenewed: '已续期',
+        connDisconnected: '已断开',
+        connFailed: '操作失败：%e',
+        connTTL: '时长',
+        connRemaining: '剩余 %t',
+        connLease: '租期还剩 %t',
+        connExpires: '到期 %t',
+        connRefreshHint: '每 3 秒自动刷新',
+        connGuideDesc: '查看本会话已连接的主机，并续期或断开。',
+        connTabTitle: 'SSH 连接',
+        connOnline: '已连接',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -210,9 +231,41 @@
         backupNeedPreviewPw: 'This backup contains encrypted credentials; preview and import need the backup password',
         backupFailed: 'Backup operation failed: %e',
         backupReloadHint: 'Config updated; new profiles appear the next time this page opens.',
+        // session-linked live connections panel
+        connTitle: 'Connections in this session',
+        connEmpty: 'No active connections in this session. Use ssh_connect in the session and they will appear here in real time.',
+        connNoSession: 'No session identity available; cannot list connections.',
+        connLoadFailed: 'Failed to load connections: %e',
+        connRenew: 'Renew',
+        connDisconnect: 'Disconnect',
+        connRenewed: 'Renewed',
+        connDisconnected: 'Disconnected',
+        connFailed: 'Action failed: %e',
+        connTTL: 'TTL',
+        connRemaining: '%t left',
+        connLease: '%t of lease left',
+        connExpires: 'expires %t',
+        connRefreshHint: 'Auto-refresh every 3s',
+        connGuideDesc: 'See hosts connected in this session; renew or disconnect them.',
+        connTabTitle: 'SSH connections',
+        connOnline: 'Connected',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
+      // 与 Host 侧 lib/manager.js 的 parseTtl 口径一致：合法写法都要保留，
+      // 不能因为界面只提供预设 chip 就把备份/YAML 里的自定义值静默改成 1h。
+      function isValidTtl(text) {
+        if (typeof text !== 'string') return false
+        var t = text.trim().toLowerCase()
+        if (!/^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|小时|分钟|天)?$/.test(t)) return false
+        return true
+      }
+      function ttlOptions(current) {
+        var list = TTL_PRESETS.slice()
+        var t = typeof current === 'string' ? current.trim().toLowerCase() : ''
+        if (t && isValidTtl(t) && list.indexOf(t) < 0) list.push(t)
+        return list
+      }
 
       // 与 lib/credentials.js 的 refNamesFor 完全一致：别名 → 大写下划线 ref 前缀。
       function refNames(alias) {
@@ -239,6 +292,27 @@
       var BACKUP_EXPORT_PATH = '/dsh-ssh/backup/export'
       var BACKUP_PREVIEW_PATH = '/dsh-ssh/backup/preview'
       var BACKUP_IMPORT_PATH = '/dsh-ssh/backup/import'
+      var CONN_LIST_PATH = '/dsh-ssh/connections/list'
+      var CONN_RENEW_PATH = '/dsh-ssh/connections/renew'
+      var CONN_DISCONNECT_PATH = '/dsh-ssh/connections/disconnect'
+      function post(path, body, onOk, onErr) { return backupPost(path, body, onOk, onErr) }
+      function fmtMs(ms) {
+        var s = Math.max(0, Math.floor((ms || 0) / 1000))
+        var d = Math.floor(s / 86400); s -= d * 86400
+        var h = Math.floor(s / 3600); s -= h * 3600
+        var m = Math.floor(s / 60); s -= m * 60
+        if (d) return d + 'd ' + h + 'h'
+        if (h) return h + 'h ' + m + 'm'
+        if (m) return m + 'm ' + s + 's'
+        return s + 's'
+      }
+      // 一次性提示：3 秒后按引用相等清除自己那条，避免误清后续消息。
+      function flashMsg(setFn, obj) {
+        setFn(obj)
+        setTimeout(function () {
+          setFn(function (prev) { return prev === obj ? null : prev })
+        }, 3000)
+      }
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
         fetch(path, {
@@ -286,8 +360,8 @@
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
         return {
-          // 只认预设值；旧配置里的自定义写法一律回退到 1h，界面上始终只有一个选中项。
-          defaultTtl: TTL_PRESETS.indexOf(raw) >= 0 ? raw : '1h',
+          // 合法写法（含备份/YAML 导入的自定义值）一律保留；只有真正非法的才回退 1h。
+          defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
         }
       }
@@ -302,7 +376,7 @@
         return true
       }
       function validDraft(d) {
-        var seen = {}
+        var seen = Object.create(null)
         for (var i = 0; i < d.rows.length; i++) {
           var r = d.rows[i]
           if (!r.alias.trim() || !r.host.trim() || !r.username.trim()) return false
@@ -315,7 +389,7 @@
         return true
       }
       function opsFrom(d) {
-        var profiles = {}
+        var profiles = Object.create(null)
         d.rows.forEach(function (r) {
           var alias = r.alias.trim()
           profiles[alias] = {
@@ -327,7 +401,7 @@
           }
         })
         var ttl = String(d.defaultTtl || '').trim().toLowerCase()
-        if (TTL_PRESETS.indexOf(ttl) < 0) ttl = '1h'
+        if (!isValidTtl(ttl)) ttl = '1h'
         return [
           { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
@@ -342,28 +416,32 @@
         '.dshssh-sub{color:var(--dsw-alias-label-secondary);font-size:12px;margin:0}',
         '.dshssh-hint{color:var(--dsw-alias-label-tertiary);font-size:12px;margin:0}',
         '.dshssh-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}',
-        '.dshssh-in{font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);min-width:0}',
+        '.dshssh-in{font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-label-primary,#555);background:transparent;color:var(--dsw-alias-label-primary);min-width:0}',
         '.dshssh-in:focus{outline:2px solid var(--dsw-alias-link,currentColor);outline-offset:1px}',
         '.dshssh-lbl{min-width:64px;color:var(--dsw-alias-label-secondary);font-size:12px}',
         '.dshssh-presets{display:flex;gap:6px;flex-wrap:wrap}',
-        '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}',
-        '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link)}',
+        '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-secondary);cursor:pointer}',
+        '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-hosts{display:grid;gap:4px}',
         '.dshssh-host{border:1px solid var(--dsw-alias-border-l);border-radius:10px;padding:4px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
         '.dshssh-host-main{flex:1 1 220px;min-width:0}',
         '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
         '.dshssh-badge{font-size:10px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);color:var(--dsw-alias-label-secondary)}',
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
-        '.dshssh-btn{font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap}',
-        '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}',
+        '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
+        '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
+        '.dshssh-btn.dshssh-renew{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
+        '.dshssh-btn.dshssh-stop{color:var(--dsw-alias-state-error-primary,#ff453a);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 55%,transparent)}',
+        '.dshssh-btn{font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap}',
+        '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-btn:disabled{opacity:.5;cursor:default}',
         '.dshssh-btn[data-primary="1"]{background:var(--dsw-alias-link,currentColor);border-color:transparent;color:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff))}',
         '.dshssh-note{font-size:12px;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 12%,transparent);color:var(--dsw-alias-label-primary)}',
         '.dshssh-note[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 12%,transparent)}',
         '.dshssh-note[data-tone="err"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 12%,transparent)}',
         '.dshssh-summary{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dsw-alias-label-secondary)}',
-        '.dshssh-header-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;white-space:nowrap}',
-        '.dshssh-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+        '.dshssh-header-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;white-space:nowrap}',
+        '.dshssh-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-header-btn span{font-weight:600}',
         '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45)}',
         '.dshssh-modal-inner{width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:14px;padding:18px;display:grid;gap:12px;background:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff));color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l);box-shadow:0 12px 40px rgba(0,0,0,.28)}',
@@ -373,7 +451,7 @@
         '.dshssh-f{display:grid;gap:3px;min-width:0}',
         '.dshssh-f label{color:var(--dsw-alias-label-tertiary);font-size:11px}',
         '.dshssh-modal .dshssh-in{width:100%;box-sizing:border-box}',
-        '.dshssh-ta{font:inherit;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);min-height:72px;resize:vertical;width:100%;box-sizing:border-box}',
+        '.dshssh-ta{font:inherit;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-label-primary,#555);background:transparent;color:var(--dsw-alias-label-primary);min-height:72px;resize:vertical;width:100%;box-sizing:border-box}',
         '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;display:grid;gap:8px}',
         '.dshssh-configured{color:var(--dsw-alias-label-tertiary);font-size:11px}',
         '.dshssh-head{justify-content:space-between;flex-wrap:nowrap;gap:12px}',
@@ -388,10 +466,21 @@
         ;(document.head || document.documentElement).appendChild(el)
       }
 
-      // 从 slot 注入的 useSettings hook 读配置快照（selector 模式，等同 useSyncExternalStore）。
+      // 读配置快照，兼容两代 slot 契约：
+      //   新契约：owner 注入 form = { state, mutate }，state 即 ConfigFormController.getSnapshot()
+      //   旧契约：owner 消费 hooks.settings 后注入 useSettings(selector) hook
       function readSource(p) {
+        if (p.form && p.form.state) return p.form.state
         var useSettings = p.useSettings
         return typeof useSettings === 'function' ? useSettings(function (s) { return s }) : null
+      }
+
+      // 取写入函数：新契约优先 form.mutate(ops, revision)，旧契约用注入的 save(value, revision)。
+      function resolveSave(p) {
+        if (p.form && typeof p.form.mutate === 'function') {
+          return function (value, revision) { return p.form.mutate(opsFrom(value), revision) }
+        }
+        return typeof p.save === 'function' ? p.save : null
       }
 
       function Summary(p) {
@@ -514,7 +603,7 @@
       }
 
       function Page(p) {
-        var t = p.t, save = p.save, remote = p.remote
+        var t = p.t, save = resolveSave(p), remote = p.remote
         ensureCss()
         var source = readSource(p)
         var value = source && source.value
@@ -538,6 +627,12 @@
         var editing = editingPair[0], setEditing = editingPair[1]
         var bkPair = useState({ password: '', text: '', busy: '', info: null, fileName: '' })
         var bk = bkPair[0], setBk = bkPair[1]
+        // 当前会话的连接列表：右侧栏配置 tab 会注入 sessionId；插件配置页没有会话，不高亮。
+        var sessionId = p.sessionId
+        var connState = useState([])
+        var conns = connState[0], setConns = connState[1]
+        var connBusyState = useState('')
+        var connBusy = connBusyState[0], setConnBusy = connBusyState[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -570,9 +665,36 @@
           }).catch(function () {})
         }
 
+        var loadConns = function () {
+          if (!sessionId) { setConns([]); return }
+          post(CONN_LIST_PATH, { sessionId: sessionId }, function (data) {
+            setConns((data && data.connections) || [])
+          }, function () { setConns([]) })
+        }
+        var connAct = function (c, renew) {
+          setConnBusy(c.id)
+          setMsg(null)
+          var body = renew
+            ? { sessionId: sessionId, id: c.id, ttl: draft.defaultTtl }
+            : { sessionId: sessionId, id: c.id }
+          post(renew ? CONN_RENEW_PATH : CONN_DISCONNECT_PATH, body, function () {
+            setConnBusy(''); flashMsg(setMsg, { tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
+          }, function (e) {
+            setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+        var connMap = {}
+        conns.forEach(function (c) { if (c.alias) connMap[c.alias] = c })
+
         // 宿主 revision 变化（外部保存 / 刷新）时同步草稿。
         useEffect(function () { setDraft(draftFrom(value)) }, [revision, status])
         useEffect(function () { refresh() }, [api, revision, editing && editing.fields.alias, draft.rows.length])
+        useEffect(function () {
+          if (!sessionId) return
+          loadConns()
+          var timer = setInterval(loadConns, 3000)
+          return function () { clearInterval(timer) }
+        }, [sessionId])
 
         var openAdd = function () {
           setEditing({
@@ -711,7 +833,17 @@
         }
         var doBackupImport = function () {
           if (!bk.text || !bk.text.trim()) { setMsg({ tone: 'err', text: t('backupNeedText') }); return }
-          if (bk.info && bk.info.hasCredentials && (!bk.password || bk.password.length < 6)) {
+          // 不依赖是否点过预览：未预览时直接从文本判断备份是否含加密凭据，
+          // 避免「粘贴后直接导入」跳过密码校验（Host 侧仍会兜底校验）。
+          var needPw = false
+          if (bk.info) needPw = !!bk.info.hasCredentials
+          else {
+            try {
+              var parsed = JSON.parse(bk.text)
+              needPw = !!(parsed && parsed.credentials && typeof parsed.credentials === 'object')
+            } catch (_) { /* 格式问题交给 Host 报错 */ }
+          }
+          if (needPw && (!bk.password || bk.password.length < 6)) {
             setMsg({ tone: 'err', text: t('backupNeedPreviewPw') }); return
           }
           patchBk({ busy: 'import' })
@@ -756,7 +888,7 @@
               h('div', { className: 'dshssh-h' }, t('defaultTtl')),
               h('p', { className: 'dshssh-hint' }, t('defaultTtlHint')),
             ),
-            h('div', { className: 'dshssh-presets' }, TTL_PRESETS.map(function (v) {
+            h('div', { className: 'dshssh-presets' }, ttlOptions(draft.defaultTtl).map(function (v) {
               return h('button', {
                 type: 'button', key: v, className: 'dshssh-chip',
                 disabled: !writable,
@@ -780,17 +912,27 @@
             draft.rows.length === 0
               ? h('p', { className: 'dshssh-hint' }, t('noProfiles'))
               : h('div', { className: 'dshssh-hosts' }, draft.rows.map(function (r, i) {
-                  return h('div', { className: 'dshssh-host', key: i },
+                  var live = sessionId ? connMap[r.alias] : null
+                  return h('div', { className: 'dshssh-host', key: i, 'data-online': live ? '1' : '0' },
                     h('div', { className: 'dshssh-host-main' },
                       h('div', { className: 'dshssh-host-title' },
                         h('span', null, r.alias),
                         h('span', { className: 'dshssh-badge' }, r.auth === 'privateKey' ? t('authKey') : t('authPassword')),
+                        live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmt(t('connLease'), { t: fmtMs(live.remainingMs) })) : null,
                       ),
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
                     ),
-                    writable ? h('div', { className: 'dshssh-row' },
-                      h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')),
-                      h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')),
+                    (writable || live) ? h('div', { className: 'dshssh-row' },
+                      live ? h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === live.id,
+                        onClick: function () { connAct(live, true) },
+                      }, connBusy === live.id ? '…' : t('connRenew')) : null,
+                      live ? h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-stop', disabled: connBusy === live.id,
+                        onClick: function () { connAct(live, false) },
+                      }, t('connDisconnect')) : null,
+                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
+                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')) : null,
                     ) : null,
                   )
                 })),
@@ -815,8 +957,8 @@
             h('div', { className: 'dshssh-f' },
               h('label', null, t('backupImportLabel')),
               h('textarea', {
-                className: 'dshssh-ta', value: bk.text,
-                onChange: function (ev) { patchBk({ text: ev.target.value, info: null }) },
+                className: 'dshssh-ta dshssh-bk-ta', value: bk.text,
+                onChange: function (ev) { patchBk({ text: ev.target.value, info: null, fileName: '' }) },
               }),
             ),
             h('div', { className: 'dshssh-row' },
@@ -885,12 +1027,123 @@
         )
       }
 
-      function makeCard(boundT) {
+      // 会话联动的连接面板：body 通过 inject(sessionId) 拿到当前会话 id，
+      // 定时轮询本会话的连接列表，提供续期与断开。t 由 locale 注入或回退 boundT。
+      function ConnectionsBody(p, boundT) {
+        var t = typeof p.t === 'function' ? p.t : boundT
+        var sessionId = p.sessionId
+        ensureCss()
+        var listState = useState([])
+        var rows = listState[0], setRows = listState[1]
+        var errState = useState(null)
+        var err = errState[0], setErr = errState[1]
+        var noteState = useState(null)
+        var note = noteState[0], setNote = noteState[1]
+        var ttlState = useState('1h')
+        var ttl = ttlState[0], setTtl = ttlState[1]
+        var busyState = useState('')
+        var busy = busyState[0], setBusy = busyState[1]
+
+        var load = function () {
+          if (!sessionId) { setErr(t('connNoSession')); return }
+          post(CONN_LIST_PATH, { sessionId: sessionId }, function (data) {
+            setRows((data && data.connections) || [])
+            setErr(null)
+          }, function (e) { setErr(fmt(t('connLoadFailed'), { e: e && e.message ? e.message : e })) })
+        }
+        useEffect(function () {
+          load()
+          var timer = setInterval(load, 3000)
+          return function () { clearInterval(timer) }
+        }, [sessionId])
+
+        var act = function (path, body, okText) {
+          setBusy(body.id || '')
+          setNote(null)
+          post(path, body, function (data) {
+            setBusy('')
+            flashMsg(setNote, { tone: 'ok', text: okText })
+            load()
+          }, function (e) {
+            setBusy('')
+            setNote({ tone: 'err', text: fmt(t('connFailed'), { e: e && e.message ? e.message : e }) })
+          })
+        }
+
+        return h('div', { className: 'dshssh-conns' },
+          h('div', { className: 'dshssh-row dshssh-head' },
+            h('h3', { className: 'dshssh-h' }, t('connTitle')),
+            h('span', { className: 'dshssh-hint' }, t('connRefreshHint')),
+          ),
+          ttlPresets(t, ttl, setTtl),
+          err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, err) : null,
+          note ? h('div', { className: 'dshssh-note', 'data-tone': note.tone }, note.text) : null,
+          !err && !rows.length ? h('p', { className: 'dshssh-hint' }, t('connEmpty')) : null,
+          rows.length ? h('div', { className: 'dshssh-hosts' }, rows.map(function (r) {
+            return h('div', { className: 'dshssh-host', key: r.id },
+              h('div', { className: 'dshssh-host-main' },
+                h('div', { className: 'dshssh-host-title' },
+                  h('span', null, r.alias || r.id),
+                  h('span', { className: 'dshssh-badge' }, fmt(t('connLease'), { t: fmtMs(r.remainingMs) })),
+                ),
+                h('div', { className: 'dshssh-host-meta' }, r.username + '@' + r.host + ':' + r.port + ' · ' + fmt(t('connExpires'), { t: new Date(r.expiresAt).toLocaleTimeString() })),
+              ),
+              h('div', { className: 'dshssh-row' },
+                h('button', {
+                  type: 'button', className: 'dshssh-btn dshssh-renew',
+                  disabled: busy === r.id,
+                  onClick: function () { act(CONN_RENEW_PATH, { sessionId: sessionId, id: r.id, ttl: ttl }, t('connRenewed')) },
+                }, busy === r.id ? '…' : t('connRenew')),
+                h('button', {
+                  type: 'button', className: 'dshssh-btn dshssh-stop',
+                  disabled: busy === r.id,
+                  onClick: function () { act(CONN_DISCONNECT_PATH, { sessionId: sessionId, id: r.id }, t('connDisconnected')) },
+                }, t('connDisconnect')),
+              ),
+            )
+          })) : null,
+        )
+      }
+
+      function ttlPresets(t, value, setValue) {
+        return h('div', { className: 'dshssh-row' },
+          h('span', { className: 'dshssh-lbl' }, t('connTTL')),
+          h('div', { className: 'dshssh-presets' }, TTL_PRESETS.map(function (v) {
+            return h('button', {
+              type: 'button', key: v, className: 'dshssh-chip', 'data-on': v === value ? '1' : '0',
+              onClick: function () { setValue(v) },
+            }, v)
+          })),
+        )
+      }
+
+      function makeCard(boundT, settings) {
         return function SshConfigCard(props) {
           var t = typeof props.t === 'function' ? props.t : boundT
+
+          // Hooks 必须在组件顶层无条件调用。插件页 owner 会注入 form/useSettings，
+          // 右侧栏 owner 不会；这里始终自行订阅 settings，缺 form 时补一个响应式 form。
+          var snapPair = useState(function () {
+            return settings && typeof settings.getSnapshot === 'function' ? settings.getSnapshot() : null
+          })
+          var snap = snapPair[0], setSnap = snapPair[1]
+          useEffect(function () {
+            if (!settings || typeof settings.subscribe !== 'function') return
+            return settings.subscribe(function () { setSnap(settings.getSnapshot()) })
+          }, [settings])
+
+          var form = props.form
+          var useSettings = props.useSettings
+          if (!form && !useSettings && snap && settings && typeof settings.mutate === 'function') {
+            form = {
+              state: snap,
+              mutate: function (ops, rev) { return settings.mutate(ops, rev) },
+            }
+          }
+
           return props.view === 'summary'
-            ? h(Summary, { t: t, useSettings: props.useSettings })
-            : h(Page, { t: t, useSettings: props.useSettings, save: props.save, remote: props.remote })
+            ? h(Summary, { t: t, form: form, useSettings: useSettings })
+            : h(Page, { t: t, form: form, useSettings: useSettings, save: props.save, remote: props.remote, sessionId: props.sessionId })
         }
       }
 
@@ -907,11 +1160,12 @@
           ? ctx.configForms.get(CONFIG_ID)
           : null
 
-        var Card = makeCard(t)
+        var Card = makeCard(t, settings)
 
         // 配置页和右侧栏共用同一套注入：settings hook(读) + save(写) + remote(凭据)。
-        function cardInject() {
+        function cardInject(sessionId) {
           var injected = ctx.remote ? { remote: ctx.remote } : {}
+          if (typeof sessionId === 'string' && sessionId) injected.sessionId = sessionId
           if (!settings) return injected
           injected.hooks = { settings: settings }
           injected.save = function (value, revision) {
@@ -949,13 +1203,47 @@
         }
 
         // 3) 右侧栏面板 body：复用同一张配置卡，按 key=插件 id 分发。
-        ctx.effect(function () { return registerCard('sidebar.right.pane.tab') }, 'dsh-ssh: sidebar.right.pane.tab')
+        ctx.effect(function () { return registerCard(SIDEBAR_TAB_SLOT) }, 'dsh-ssh: ' + SIDEBAR_TAB_SLOT)
 
-        // 4) 会话右上角按钮：点击打开右侧栏配置 tab。
+        // 3b) 会话联动的连接面板 tab：body 通过 inject(sessionId) 拿到当前会话 id。
+        //     连接按 agent.id == sessionId 归属，切换会话时 useEffect 依赖 sessionId 重新轮询。
+        if (ctx.sidebarRightTabs && typeof ctx.sidebarRightTabs.register === 'function') {
+          ctx.effect(function () {
+            return ctx.sidebarRightTabs.register({
+              id: CONN_KEY,
+              kind: CONN_TAB_KIND,
+              title: function () { return t('connTabTitle') },
+              guide: [{
+                id: CONN_KEY,
+                order: 25,
+                title: function () { return t('connTabTitle') },
+                description: function () { return t('connGuideDesc') },
+                icon: SshIcon,
+              }],
+            })
+          }, 'dsh-ssh: connections tab type')
+        }
+        function connInject(sessionId) {
+          var injected = { t: t }
+          if (sessionId) injected.sessionId = sessionId
+          return injected
+        }
+        function registerConnections() {
+          // 用户要的是主机档案列表 + 备份恢复 + 当前会话连接高亮，都在配置卡（Page）里。
+          // 连接面板按 key 分发到同一个 slot；这里让「SSH 连接」tab 直接渲染配置卡，
+          // 并用 cardInject 注入 sessionId，使 Page 的主机行能高亮并续期/断开。
+          var options = { name: SIDEBAR_TAB_SLOT, key: CONN_KEY, locale: NS, inject: cardInject }
+          var body = Card
+          var reg = function () { return ctx.slots.register(options, body) }
+          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(SIDEBAR_TAB_SLOT, reg) : reg()
+        }
+        ctx.effect(function () { return registerConnections() }, 'dsh-ssh: ' + CONN_KEY)
+
+        // 4) 会话右上角按钮：点击打开右侧栏连接面板（实时显示本会话连接）。
         function openPanel() {
           try {
             if (ctx.sidebarRight && typeof ctx.sidebarRight.openTab === 'function') {
-              ctx.sidebarRight.openTab(TAB_KIND)
+              ctx.sidebarRight.openTab(CONN_TAB_KIND)
             }
           } catch (e) {
             console.warn('[dsh-ssh] openTab failed', e)
@@ -965,8 +1253,8 @@
           return h('button', {
             type: 'button',
             className: 'dshssh-header-btn',
-            title: t('openPanel'),
-            'aria-label': t('openPanel'),
+            title: t('connTabTitle'),
+            'aria-label': t('connTabTitle'),
             onClick: openPanel,
           }, SshIcon(16), h('span', null, 'SSH'))
         }
