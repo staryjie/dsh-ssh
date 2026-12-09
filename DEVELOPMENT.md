@@ -13,7 +13,7 @@ dsh-ssh/
 ├── icon.svg                 插件图标
 ├── lib/
 │   ├── manager.js           SSH 连接管理：建连、TTL、按 Agent 隔离、断开
-│   ├── tools.js             23 个 Agent 工具的定义与实现
+│   ├── tools.js             24 个 Agent 工具的定义与实现
 │   ├── sftp-ops.js          SFTP 操作封装
 │   ├── credentials.js       凭据读写（DSH 凭据服务，明文不落配置）
 │   ├── profiles.js          主机档案解析与校验

@@ -150,6 +150,10 @@
         connGuideDesc: '查看本会话已连接的主机，并续期或断开。',
         connTabTitle: 'SSH 连接',
         connOnline: '已连接',
+        testConn: '测试连接',
+        testing: '测试中…',
+        connOK: '连接成功（%t）',
+        connFail: '连接失败：%e',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -249,6 +253,10 @@
         connGuideDesc: 'See hosts connected in this session; renew or disconnect them.',
         connTabTitle: 'SSH connections',
         connOnline: 'Connected',
+        testConn: 'Test connection',
+        testing: 'Testing…',
+        connOK: 'Connected (%t)',
+        connFail: 'Connection failed: %e',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
@@ -295,6 +303,7 @@
       var CONN_LIST_PATH = '/dsh-ssh/connections/list'
       var CONN_RENEW_PATH = '/dsh-ssh/connections/renew'
       var CONN_DISCONNECT_PATH = '/dsh-ssh/connections/disconnect'
+      var CONN_TEST_PATH = '/dsh-ssh/connections/test'
       function post(path, body, onOk, onErr) { return backupPost(path, body, onOk, onErr) }
       function fmtMs(ms) {
         var s = Math.max(0, Math.floor((ms || 0) / 1000))
@@ -633,6 +642,8 @@
         var conns = connState[0], setConns = connState[1]
         var connBusyState = useState('')
         var connBusy = connBusyState[0], setConnBusy = connBusyState[1]
+        var testBusyState = useState('')
+        var testBusy = testBusyState[0], setTestBusy = testBusyState[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -681,6 +692,20 @@
             setConnBusy(''); flashMsg(setMsg, { tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
           }, function (e) {
             setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+        var testAct = function (r) {
+          setTestBusy(r.alias)
+          setMsg(null)
+          post(CONN_TEST_PATH, { alias: r.alias }, function (data) {
+            setTestBusy('')
+            if (data && data.ok) {
+              flashMsg(setMsg, { tone: 'ok', text: fmt(t('connOK'), { t: fmtMs(data.elapsedMs) }) })
+            } else {
+              setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (data && data.error) || 'unknown' }) })
+            }
+          }, function (e) {
+            setTestBusy(''); setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
           })
         }
         var connMap = {}
@@ -923,6 +948,10 @@
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
                     ),
                     (writable || live) ? h('div', { className: 'dshssh-row' },
+                      h('button', {
+                        type: 'button', className: 'dshssh-btn', disabled: testBusy === r.alias,
+                        onClick: function () { testAct(r) },
+                      }, testBusy === r.alias ? t('testing') : t('testConn')),
                       live ? h('button', {
                         type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === live.id,
                         onClick: function () { connAct(live, true) },

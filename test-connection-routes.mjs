@@ -1,5 +1,5 @@
-// 覆盖 lib/connection-routes.js 的三条 webServer 路由：注册、owner 校验、
-// sessionId 归属过滤、续期、断开的越权防护。
+// 覆盖 lib/connection-routes.js 的四条 webServer 路由：注册、owner 校验、
+// sessionId 归属过滤、续期、断开的越权防护、连通性测试。
 import assert from 'node:assert/strict'
 
 const {
@@ -7,6 +7,7 @@ const {
   CONN_ROUTE_LIST,
   CONN_ROUTE_RENEW,
   CONN_ROUTE_DISCONNECT,
+  CONN_ROUTE_TEST,
 } = await import('./lib/connection-routes.js')
 
 function mockResponse() {
@@ -58,6 +59,14 @@ const manager = {
     return e
   },
   disconnect(id) { return entries.delete(id) },
+  async testConnection({ profile }) { return { ok: true, host: profile.host, port: profile.port, elapsedMs: 42 } },
+}
+const testProfiles = {
+  alpha: { alias: 'alpha', host: '10.0.0.1', port: 22, username: 'root', auth: 'password' },
+}
+const testCredentials = {
+  async readRecord() { return null },
+  async resolve() { return undefined },
 }
 const webServer = {
   routes: new Map(),
@@ -70,10 +79,10 @@ const webServer = {
 }
 
 const ctx = makeCtx()
-registerConnectionRoutes(ctx, manager, webServer)
-assert.equal(ctx.effects.length, 3, 'three route registrations')
-assert.equal(webServer.routes.size, 3)
-for (const p of [CONN_ROUTE_LIST, CONN_ROUTE_RENEW, CONN_ROUTE_DISCONNECT]) {
+registerConnectionRoutes(ctx, manager, webServer, { credentials: testCredentials, getProfiles: () => testProfiles })
+assert.equal(ctx.effects.length, 4, 'four route registrations')
+assert.equal(webServer.routes.size, 4)
+for (const p of [CONN_ROUTE_LIST, CONN_ROUTE_RENEW, CONN_ROUTE_DISCONNECT, CONN_ROUTE_TEST]) {
   const route = webServer.routes.get('exact ' + p)
   assert.ok(route, 'registered: ' + p)
   assert.equal(route.auth, 'required')
@@ -159,6 +168,44 @@ const owner = { principal: { kind: 'owner' } }
   const c2 = makeCtx()
   registerConnectionRoutes(c2, manager, undefined)
   assert.equal(c2.effects.length, 0)
+}
+
+// test：成功 → 200 + ok
+{
+  const route = webServer.routes.get('exact ' + CONN_ROUTE_TEST)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha' }) }), res, owner)
+  assert.equal(res.statusCode, 200)
+  const data = JSON.parse(res.body)
+  assert.equal(data.ok, true)
+  assert.equal(data.host, '10.0.0.1')
+  assert.equal(data.elapsedMs, 42)
+}
+
+// test：未知档案 → 400
+{
+  const route = webServer.routes.get('exact ' + CONN_ROUTE_TEST)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'ghost' }) }), res, owner)
+  assert.equal(res.statusCode, 400)
+  assert.ok(JSON.parse(res.body).message.includes('未知档案'))
+}
+
+// test：缺 alias → 400
+{
+  const route = webServer.routes.get('exact ' + CONN_ROUTE_TEST)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: '{}' }), res, owner)
+  assert.equal(res.statusCode, 400)
+  assert.ok(JSON.parse(res.body).message.includes('alias'))
+}
+
+// test：非 owner → 403
+{
+  const route = webServer.routes.get('exact ' + CONN_ROUTE_TEST)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha' }) }), res, { principal: { kind: 'peer' } })
+  assert.equal(res.statusCode, 403)
 }
 
 console.log('test-connection-routes: all assertions passed')
