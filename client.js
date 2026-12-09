@@ -71,6 +71,14 @@
         fieldHost: '地址（域名、IPv4 或 IPv6）',
         fieldPort: '端口',
         fieldUser: '用户名',
+        fieldHostKey: '固定主机指纹（可选）',
+        hostKeyPlaceholder: 'SHA256:...（留空则首次连接自动记录）',
+        hostKeyHint: '留空 = 首次连接自动记录指纹并在以后校验（TOFU）；填入后只接受该指纹，可用 ssh-keygen -lf 获取。',
+        hostKeyPinned: '固定指纹',
+        hostKeyKnown: '已记录指纹',
+        hostKeyNone: '未记录',
+        hostKeyClear: '清除密钥',
+        hostKeyCleared: '已清除该主机密钥记录，下次连接将重新记录。',
         fieldAuth: '认证方式',
         authPassword: '密码',
         authKey: 'SSH 私钥',
@@ -174,6 +182,14 @@
         fieldHost: 'Address (domain, IPv4 or IPv6)',
         fieldPort: 'Port',
         fieldUser: 'Username',
+        fieldHostKey: 'Pinned host fingerprint (optional)',
+        hostKeyPlaceholder: 'SHA256:... (blank = auto-record on first connect)',
+        hostKeyHint: 'Blank = record the fingerprint on first connect and verify thereafter (TOFU); when set, only this fingerprint is accepted. Get it with ssh-keygen -lf.',
+        hostKeyPinned: 'Pinned',
+        hostKeyKnown: 'Recorded',
+        hostKeyNone: 'Not recorded',
+        hostKeyClear: 'Clear key',
+        hostKeyCleared: 'Host key record cleared; it will be re-recorded on next connect.',
         fieldAuth: 'Auth',
         authPassword: 'Password',
         authKey: 'SSH private key',
@@ -304,6 +320,7 @@
       var CONN_RENEW_PATH = '/dsh-ssh/connections/renew'
       var CONN_DISCONNECT_PATH = '/dsh-ssh/connections/disconnect'
       var CONN_TEST_PATH = '/dsh-ssh/connections/test'
+      var CONN_HOSTKEY_PATH = '/dsh-ssh/connections/hostkey'
       function post(path, body, onOk, onErr) { return backupPost(path, body, onOk, onErr) }
       function fmtMs(ms) {
         var s = Math.max(0, Math.floor((ms || 0) / 1000))
@@ -363,6 +380,7 @@
             port: p.port == null ? '22' : String(p.port),
             username: p.username == null ? '' : String(p.username),
             auth: p.auth === 'privateKey' ? 'privateKey' : 'password',
+            hostKey: typeof p.hostKey === 'string' ? p.hostKey : '',
           }
         })
       }
@@ -380,7 +398,8 @@
         for (var i = 0; i < a.rows.length; i++) {
           var x = a.rows[i], y = b.rows[i]
           if (x.alias !== y.alias || x.host !== y.host || x.port !== y.port ||
-              x.username !== y.username || x.auth !== y.auth) return false
+              x.username !== y.username || x.auth !== y.auth ||
+              (x.hostKey || '') !== (y.hostKey || '')) return false
         }
         return true
       }
@@ -407,6 +426,7 @@
             port: Number(r.port),
             username: r.username.trim(),
             auth: r.auth,
+            hostKey: (r.hostKey || '').trim(),
           }
         })
         var ttl = String(d.defaultTtl || '').trim().toLowerCase()
@@ -437,6 +457,8 @@
         '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
         '.dshssh-badge{font-size:10px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);color:var(--dsw-alias-label-secondary)}',
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
+        '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap}',
+        '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);word-break:break-all}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
         '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
         '.dshssh-btn.dshssh-renew{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
@@ -571,6 +593,15 @@
                 h('option', { value: 'privateKey' }, t('authKey')),
               ),
             ),
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('fieldHostKey')),
+              h('input', {
+                className: 'dshssh-in', type: 'text', value: f.hostKey || '',
+                placeholder: t('hostKeyPlaceholder'),
+                onChange: function (ev) { p.setField('hostKey', ev.target.value) },
+              }),
+              h('p', { className: 'dshssh-hint' }, t('hostKeyHint')),
+            ),
             h('div', { className: 'dshssh-cred' },
               h('p', { className: 'dshssh-hint' }, t('credHint')),
               credFields.map(function (cf) {
@@ -644,6 +675,8 @@
         var connBusy = connBusyState[0], setConnBusy = connBusyState[1]
         var testBusyState = useState('')
         var testBusy = testBusyState[0], setTestBusy = testBusyState[1]
+        var hostKeyInfoState = useState({})
+        var hostKeyInfo = hostKeyInfoState[0], setHostKeyInfo = hostKeyInfoState[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -708,12 +741,42 @@
             setTestBusy(''); setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
           })
         }
+        var loadHostKeys = function () {
+          if (!post) return
+          draft.rows.forEach(function (r) {
+            post(CONN_HOSTKEY_PATH, { alias: r.alias, action: 'show' }, function (data) {
+              if (!data || !data.ok) return
+              setHostKeyInfo(function (prev) {
+                var next = {}
+                Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+                next[r.alias] = data
+                return next
+              })
+            }, function () {})
+          })
+        }
+        var hostKeyClearAct = function (r) {
+          post(CONN_HOSTKEY_PATH, { alias: r.alias, action: 'clear' }, function (data) {
+            if (data && data.ok) {
+              setHostKeyInfo(function (prev) {
+                var next = {}
+                Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+                next[r.alias] = data
+                return next
+              })
+              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyCleared') })
+            }
+          }, function (e) {
+            setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
+          })
+        }
         var connMap = {}
         conns.forEach(function (c) { if (c.alias) connMap[c.alias] = c })
 
         // 宿主 revision 变化（外部保存 / 刷新）时同步草稿。
         useEffect(function () { setDraft(draftFrom(value)) }, [revision, status])
         useEffect(function () { refresh() }, [api, revision, editing && editing.fields.alias, draft.rows.length])
+        useEffect(function () { loadHostKeys() }, [revision, draft.rows.length])
         useEffect(function () {
           if (!sessionId) return
           loadConns()
@@ -724,7 +787,7 @@
         var openAdd = function () {
           setEditing({
             index: -1,
-            fields: { alias: '', host: '', port: '22', username: '', auth: 'password' },
+            fields: { alias: '', host: '', port: '22', username: '', auth: 'password', hostKey: '' },
             cred: {}, err: '',
           })
         }
@@ -732,7 +795,7 @@
           var r = draft.rows[i]
           setEditing({
             index: i,
-            fields: { alias: r.alias, host: r.host, port: r.port, username: r.username, auth: r.auth },
+            fields: { alias: r.alias, host: r.host, port: r.port, username: r.username, auth: r.auth, hostKey: r.hostKey || '' },
             cred: {}, err: '',
           })
         }
@@ -794,7 +857,7 @@
             patchEditing(function (e) { e.err = fmt(t('dupAlias'), { a: alias }) })
             return
           }
-          var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth }
+          var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() }
           var rows = draft.rows.slice()
           if (editing.index >= 0) rows[editing.index] = newRow
           else rows.push(newRow)
@@ -947,6 +1010,12 @@
                       ),
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
                     ),
+                    hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
+                      h('span', { className: 'dshssh-badge' },
+                        hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
+                          : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown') : t('hostKeyNone')),
+                      hostKeyInfo[r.alias].recorded ? h('code', { className: 'dshssh-fp' }, hostKeyInfo[r.alias].recorded) : null,
+                    ) : null,
                     (writable || live) ? h('div', { className: 'dshssh-row' },
                       h('button', {
                         type: 'button', className: 'dshssh-btn', disabled: testBusy === r.alias,
@@ -961,6 +1030,9 @@
                         onClick: function () { connAct(live, false) },
                       }, t('connDisconnect')) : null,
                       writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
+                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].recorded)
+                        ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { hostKeyClearAct(r) } }, t('hostKeyClear'))
+                        : null,
                       writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')) : null,
                     ) : null,
                   )
