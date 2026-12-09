@@ -40,6 +40,7 @@ dsh-ssh/
 3. **本机路径限制在会话工作区内。** `makeLocalPathResolver()` 解析 upload/download 的本机路径，`..` 越界一律拒绝；`workingDirectory` 服务缺失时回退进程 cwd 但仍做校验。
 4. **连接必须有归属、且全程有生命期监听。** 每条连接都必须带 `agentId`（无主连接被拒）；`client` 创建起就挂 `error`/`close` 监听，避免 keepalive 超时等异步错误没人接而拖垮宿主。断开连接时销毁其上仍在运行的 exec 流并打 `__dshAborted` 标记，中断的 exec 返回 `signal: 'aborted'` 而不是伪装成成功。
 5. **两套凭据空间的写入要真正生效。** GUI 写 ref 空间、Agent 工具 `ssh_set_credential` 写 record 空间，而 `readCredential()` 里 ref 优先。因此 `writeCredential()` 写完 record 后必须 `unset` 同名 ref，否则工具写入会被旧 ref 盖住、写而不生效。备份导入恢复凭据同理。
+6. **client.js 的按钮配色与瞬时提示。** 按钮基础类 `.dshssh-btn` 定义在状态色类之后，单类选择器同权重会被后者覆盖——续期/断开配色必须用双类 `.dshssh-btn.dshssh-renew` / `.dshssh-btn.dshssh-stop` 提高权重，且配置卡与右侧栏面板都要挂对应类。续期/断开后的「已续期 / 已断开」提示用 `flashMsg()`：3 秒后以函数式 setState 按引用相等清自己那条（`prev === obj ? null : prev`），避免误清期间触发的保存/备份提示。实时倒计时文案用 locale key `connLease`（`租期还剩 %t`），中英两处都要加。
 
 ## 本地验证
 
