@@ -137,6 +137,23 @@ let exported
   assert.deepEqual(data.credentialsWritten, ['prod'])
 }
 
+// 非法 JSON → 400（不是 413；413 只表示体积超限）
+{
+  const route = webServer.routes.get('exact ' + BACKUP_ROUTE_EXPORT)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: '{not json' }), res, owner)
+  assert.equal(res.statusCode, 400)
+  assert.equal(JSON.parse(res.body).code, 'bad-request')
+}
+
+// 空 body → 400
+{
+  const route = webServer.routes.get('exact ' + BACKUP_ROUTE_EXPORT)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: '' }), res, owner)
+  assert.equal(res.statusCode, 400)
+}
+
 // Host 端异常 → 400，不崩溃
 {
   const route = webServer.routes.get('exact ' + BACKUP_ROUTE_PREVIEW)

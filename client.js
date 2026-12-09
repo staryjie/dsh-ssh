@@ -250,6 +250,20 @@
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
+      // 与 Host 侧 lib/manager.js 的 parseTtl 口径一致：合法写法都要保留，
+      // 不能因为界面只提供预设 chip 就把备份/YAML 里的自定义值静默改成 1h。
+      function isValidTtl(text) {
+        if (typeof text !== 'string') return false
+        var t = text.trim().toLowerCase()
+        if (!/^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|小时|分钟|天)?$/.test(t)) return false
+        return true
+      }
+      function ttlOptions(current) {
+        var list = TTL_PRESETS.slice()
+        var t = typeof current === 'string' ? current.trim().toLowerCase() : ''
+        if (t && isValidTtl(t) && list.indexOf(t) < 0) list.push(t)
+        return list
+      }
 
       // 与 lib/credentials.js 的 refNamesFor 完全一致：别名 → 大写下划线 ref 前缀。
       function refNames(alias) {
@@ -337,8 +351,8 @@
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
         return {
-          // 只认预设值；旧配置里的自定义写法一律回退到 1h，界面上始终只有一个选中项。
-          defaultTtl: TTL_PRESETS.indexOf(raw) >= 0 ? raw : '1h',
+          // 合法写法（含备份/YAML 导入的自定义值）一律保留；只有真正非法的才回退 1h。
+          defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
         }
       }
@@ -353,7 +367,7 @@
         return true
       }
       function validDraft(d) {
-        var seen = {}
+        var seen = Object.create(null)
         for (var i = 0; i < d.rows.length; i++) {
           var r = d.rows[i]
           if (!r.alias.trim() || !r.host.trim() || !r.username.trim()) return false
@@ -366,7 +380,7 @@
         return true
       }
       function opsFrom(d) {
-        var profiles = {}
+        var profiles = Object.create(null)
         d.rows.forEach(function (r) {
           var alias = r.alias.trim()
           profiles[alias] = {
@@ -378,7 +392,7 @@
           }
         })
         var ttl = String(d.defaultTtl || '').trim().toLowerCase()
-        if (TTL_PRESETS.indexOf(ttl) < 0) ttl = '1h'
+        if (!isValidTtl(ttl)) ttl = '1h'
         return [
           { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
@@ -810,7 +824,17 @@
         }
         var doBackupImport = function () {
           if (!bk.text || !bk.text.trim()) { setMsg({ tone: 'err', text: t('backupNeedText') }); return }
-          if (bk.info && bk.info.hasCredentials && (!bk.password || bk.password.length < 6)) {
+          // 不依赖是否点过预览：未预览时直接从文本判断备份是否含加密凭据，
+          // 避免「粘贴后直接导入」跳过密码校验（Host 侧仍会兜底校验）。
+          var needPw = false
+          if (bk.info) needPw = !!bk.info.hasCredentials
+          else {
+            try {
+              var parsed = JSON.parse(bk.text)
+              needPw = !!(parsed && parsed.credentials && typeof parsed.credentials === 'object')
+            } catch (_) { /* 格式问题交给 Host 报错 */ }
+          }
+          if (needPw && (!bk.password || bk.password.length < 6)) {
             setMsg({ tone: 'err', text: t('backupNeedPreviewPw') }); return
           }
           patchBk({ busy: 'import' })
@@ -855,7 +879,7 @@
               h('div', { className: 'dshssh-h' }, t('defaultTtl')),
               h('p', { className: 'dshssh-hint' }, t('defaultTtlHint')),
             ),
-            h('div', { className: 'dshssh-presets' }, TTL_PRESETS.map(function (v) {
+            h('div', { className: 'dshssh-presets' }, ttlOptions(draft.defaultTtl).map(function (v) {
               return h('button', {
                 type: 'button', key: v, className: 'dshssh-chip',
                 disabled: !writable,
@@ -925,7 +949,7 @@
               h('label', null, t('backupImportLabel')),
               h('textarea', {
                 className: 'dshssh-ta dshssh-bk-ta', value: bk.text,
-                onChange: function (ev) { patchBk({ text: ev.target.value, info: null }) },
+                onChange: function (ev) { patchBk({ text: ev.target.value, info: null, fileName: '' }) },
               }),
             ),
             h('div', { className: 'dshssh-row' },
