@@ -437,10 +437,21 @@
         ;(document.head || document.documentElement).appendChild(el)
       }
 
-      // 从 slot 注入的 useSettings hook 读配置快照（selector 模式，等同 useSyncExternalStore）。
+      // 读配置快照，兼容两代 slot 契约：
+      //   新契约：owner 注入 form = { state, mutate }，state 即 ConfigFormController.getSnapshot()
+      //   旧契约：owner 消费 hooks.settings 后注入 useSettings(selector) hook
       function readSource(p) {
+        if (p.form && p.form.state) return p.form.state
         var useSettings = p.useSettings
         return typeof useSettings === 'function' ? useSettings(function (s) { return s }) : null
+      }
+
+      // 取写入函数：新契约优先 form.mutate(ops, revision)，旧契约用注入的 save(value, revision)。
+      function resolveSave(p) {
+        if (p.form && typeof p.form.mutate === 'function') {
+          return function (value, revision) { return p.form.mutate(opsFrom(value), revision) }
+        }
+        return typeof p.save === 'function' ? p.save : null
       }
 
       function Summary(p) {
@@ -563,7 +574,7 @@
       }
 
       function Page(p) {
-        var t = p.t, save = p.save, remote = p.remote
+        var t = p.t, save = resolveSave(p), remote = p.remote
         ensureCss()
         var source = readSource(p)
         var value = source && source.value
