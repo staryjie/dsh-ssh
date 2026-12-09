@@ -13,15 +13,17 @@ dsh-ssh/
 ├── icon.svg                 插件图标
 ├── lib/
 │   ├── manager.js           SSH 连接管理：建连、TTL、按 Agent 隔离、断开
-│   ├── tools.js             23 个 Agent 工具的定义与实现
+│   ├── tools.js             25 个 Agent 工具的定义与实现
 │   ├── sftp-ops.js          SFTP 操作封装
 │   ├── credentials.js       凭据读写（DSH 凭据服务，明文不落配置）
 │   ├── profiles.js          主机档案解析与校验
+│   ├── hostkeys.js          主机密钥校验：指纹计算、待确认(pending)→信任(grant)确认流程、指纹比对、固定指纹
 │   ├── backup.js            备份包加密/解密纯函数（AES-256-GCM）
 │   ├── backup-service.js    Host 侧备份服务：读配置+明文凭据、写回
 │   ├── backup-routes.js     同源 webServer 路由，供 GUI 调备份服务
 │   ├── connection-routes.js 同源 webServer 路由，供右侧栏查会话连接/续期/断开
 ├── tests/smoke-*.mjs         4 个冒烟测试（凭据/连接/SFTP/工具边界）
+├── test-hostkeys.mjs        主机密钥校验单元测试（待确认/确认升级/固定指纹/异常）
 ├── scripts/check-integrity.ps1   Windows 完整性标签自检
 └── scripts/README.md
 ```

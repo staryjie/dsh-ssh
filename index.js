@@ -86,7 +86,7 @@ export function apply(ctx, config) {
   }
   registerBackupRoutes(ctx, backupService, webServer)
   // 右侧栏连接面板：同一 webServer 上注册连接列表/续期/断开路由。
-  registerConnectionRoutes(ctx, manager, webServer)
+  registerConnectionRoutes(ctx, manager, webServer, { credentials: ctx.credentials, getProfiles })
 
   for (const tool of createTools({
     manager,

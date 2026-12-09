@@ -71,6 +71,21 @@
         fieldHost: '地址（域名、IPv4 或 IPv6）',
         fieldPort: '端口',
         fieldUser: '用户名',
+        fieldHostKey: '固定主机指纹（可选）',
+        hostKeyPlaceholder: 'SHA256:...（留空则首次连接需带外确认）',
+        hostKeyHint: '留空 = 首次连接会记下待确认指纹并拒绝连接，需在服务器用 ssh-keygen -lf 核对后点「确认指纹」；填入后只接受该固定指纹。',
+        hostKeyPinned: '固定指纹',
+        hostKeyKnown: '已确认指纹',
+        hostKeyPending: '待确认指纹',
+        hostKeyNone: '未确认',
+        hostKeyClear: '清除密钥',
+        hostKeyCleared: '已清除该主机密钥记录，下次连接将重新要求确认。',
+        hostKeyConfirm: '确认指纹',
+        hostKeyConfirmTitle: '确认主机指纹',
+        hostKeyConfirmHint: '请在服务器上执行 ssh-keygen -lf <主机公钥文件> 获取指纹，核对与下方一致后填入：',
+        hostKeyConfirmPlaceholder: 'SHA256:...（从服务器核对得到）',
+        hostKeyConfirmSubmit: '确认并记住',
+        hostKeyConfirmed: '主机指纹已确认，现在可以连接。',
         fieldAuth: '认证方式',
         authPassword: '密码',
         authKey: 'SSH 私钥',
@@ -150,6 +165,10 @@
         connGuideDesc: '查看本会话已连接的主机，并续期或断开。',
         connTabTitle: 'SSH 连接',
         connOnline: '已连接',
+        testConn: '测试连接',
+        testing: '测试中…',
+        connOK: '连接成功（%t）',
+        connFail: '连接失败：%e',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -170,6 +189,21 @@
         fieldHost: 'Address (domain, IPv4 or IPv6)',
         fieldPort: 'Port',
         fieldUser: 'Username',
+        fieldHostKey: 'Pinned host fingerprint (optional)',
+        hostKeyPlaceholder: 'SHA256:... (blank = out-of-band confirmation on first connect)',
+        hostKeyHint: 'Blank = first connect records a pending fingerprint and refuses the connection; verify it on the server with ssh-keygen -lf then click "Confirm key". When set, only this pinned fingerprint is accepted.',
+        hostKeyPinned: 'Pinned',
+        hostKeyKnown: 'Confirmed',
+        hostKeyPending: 'Awaiting confirmation',
+        hostKeyNone: 'Not confirmed',
+        hostKeyClear: 'Clear key',
+        hostKeyCleared: 'Host key record cleared; next connect will require confirmation again.',
+        hostKeyConfirm: 'Confirm key',
+        hostKeyConfirmTitle: 'Confirm host fingerprint',
+        hostKeyConfirmHint: 'Run ssh-keygen -lf <host public key> on the server, compare it with the value below, then enter it:',
+        hostKeyConfirmPlaceholder: 'SHA256:... (verified from server)',
+        hostKeyConfirmSubmit: 'Confirm and remember',
+        hostKeyConfirmed: 'Host fingerprint confirmed; you can connect now.',
         fieldAuth: 'Auth',
         authPassword: 'Password',
         authKey: 'SSH private key',
@@ -249,6 +283,10 @@
         connGuideDesc: 'See hosts connected in this session; renew or disconnect them.',
         connTabTitle: 'SSH connections',
         connOnline: 'Connected',
+        testConn: 'Test connection',
+        testing: 'Testing…',
+        connOK: 'Connected (%t)',
+        connFail: 'Connection failed: %e',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
@@ -295,6 +333,8 @@
       var CONN_LIST_PATH = '/dsh-ssh/connections/list'
       var CONN_RENEW_PATH = '/dsh-ssh/connections/renew'
       var CONN_DISCONNECT_PATH = '/dsh-ssh/connections/disconnect'
+      var CONN_TEST_PATH = '/dsh-ssh/connections/test'
+      var CONN_HOSTKEY_PATH = '/dsh-ssh/connections/hostkey'
       function post(path, body, onOk, onErr) { return backupPost(path, body, onOk, onErr) }
       function fmtMs(ms) {
         var s = Math.max(0, Math.floor((ms || 0) / 1000))
@@ -354,6 +394,7 @@
             port: p.port == null ? '22' : String(p.port),
             username: p.username == null ? '' : String(p.username),
             auth: p.auth === 'privateKey' ? 'privateKey' : 'password',
+            hostKey: typeof p.hostKey === 'string' ? p.hostKey : '',
           }
         })
       }
@@ -371,7 +412,8 @@
         for (var i = 0; i < a.rows.length; i++) {
           var x = a.rows[i], y = b.rows[i]
           if (x.alias !== y.alias || x.host !== y.host || x.port !== y.port ||
-              x.username !== y.username || x.auth !== y.auth) return false
+              x.username !== y.username || x.auth !== y.auth ||
+              (x.hostKey || '') !== (y.hostKey || '')) return false
         }
         return true
       }
@@ -398,6 +440,7 @@
             port: Number(r.port),
             username: r.username.trim(),
             auth: r.auth,
+            hostKey: (r.hostKey || '').trim(),
           }
         })
         var ttl = String(d.defaultTtl || '').trim().toLowerCase()
@@ -428,6 +471,10 @@
         '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
         '.dshssh-badge{font-size:10px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);color:var(--dsw-alias-label-secondary)}',
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
+        '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0;flex-wrap:nowrap}',
+        '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.dshssh-fp-block{display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.12));line-height:1.5;white-space:normal;word-break:break-all;overflow:visible}',
+        '.dshssh-badge.dshssh-pending{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
         '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
         '.dshssh-btn.dshssh-renew{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
@@ -436,6 +483,7 @@
         '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-btn:disabled{opacity:.5;cursor:default}',
         '.dshssh-btn[data-primary="1"]{background:var(--dsw-alias-link,currentColor);border-color:transparent;color:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff))}',
+        '.dshssh-btn.dshssh-confirm{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-note{font-size:12px;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 12%,transparent);color:var(--dsw-alias-label-primary)}',
         '.dshssh-note[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 12%,transparent)}',
         '.dshssh-note[data-tone="err"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 12%,transparent)}',
@@ -562,6 +610,15 @@
                 h('option', { value: 'privateKey' }, t('authKey')),
               ),
             ),
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('fieldHostKey')),
+              h('input', {
+                className: 'dshssh-in', type: 'text', value: f.hostKey || '',
+                placeholder: t('hostKeyPlaceholder'),
+                onChange: function (ev) { p.setField('hostKey', ev.target.value) },
+              }),
+              h('p', { className: 'dshssh-hint' }, t('hostKeyHint')),
+            ),
             h('div', { className: 'dshssh-cred' },
               h('p', { className: 'dshssh-hint' }, t('credHint')),
               credFields.map(function (cf) {
@@ -591,13 +648,54 @@
               }),
             ),
             e.err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, e.err) : null,
+            e.testNote ? h('div', { className: 'dshssh-note', 'data-tone': e.testNote.tone }, e.testNote.text) : null,
           ),
           h('div', { className: 'dshssh-row' },
             h('button', {
               type: 'button', className: 'dshssh-btn', 'data-primary': '1',
               disabled: !p.writable, onClick: p.onSave,
             }, t('saveHost')),
+            h('button', {
+              type: 'button', className: 'dshssh-btn',
+              disabled: p.testBusy === (f.alias || '').trim(), onClick: p.onTest,
+            }, p.testBusy === (f.alias || '').trim() ? t('testing') : t('testConn')),
             h('button', { type: 'button', className: 'dshssh-btn', onClick: p.onCancel }, t('cancel')),
+          ),
+        ))
+      }
+
+      // 待确认主机指纹的确认弹窗：展示待确认指纹，要求带外核对后填入同样指纹。
+      function HostKeyConfirmDialog(p) {
+        var t = p.t, c = p.value
+        if (!c) return null
+        return h('div', {
+          className: 'dshssh-modal',
+          onMouseDown: function (ev) { if (ev.target === ev.currentTarget && !c.busy) p.onCancel() },
+        }, h('div', { className: 'dshssh-modal-inner' },
+          h('div', { className: 'dshssh-modal-title' },
+            h('span', null, t('hostKeyConfirmTitle') + ' · ' + (c.alias || '')),
+          ),
+          h('div', { className: 'dshssh-fields' },
+            h('p', { className: 'dshssh-hint' }, t('hostKeyConfirmHint')),
+            c.pending ? h('code', { className: 'dshssh-fp dshssh-fp-block' }, c.pending) : null,
+            h('div', { className: 'dshssh-f' },
+              h('input', {
+                className: 'dshssh-ta dshssh-bk-ta', type: 'text', value: c.value,
+                placeholder: t('hostKeyConfirmPlaceholder'),
+                disabled: !!c.busy,
+                onChange: function (ev) { p.onValue(ev.target.value) },
+              }),
+            ),
+            c.err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, c.err) : null,
+          ),
+          h('div', { className: 'dshssh-row' },
+            h('button', {
+              type: 'button', className: 'dshssh-btn', 'data-primary': '1',
+              disabled: !!c.busy, onClick: p.onSubmit,
+            }, c.busy ? '…' : t('hostKeyConfirmSubmit')),
+            h('button', {
+              type: 'button', className: 'dshssh-btn', disabled: !!c.busy, onClick: p.onCancel,
+            }, t('cancel')),
           ),
         ))
       }
@@ -633,6 +731,13 @@
         var conns = connState[0], setConns = connState[1]
         var connBusyState = useState('')
         var connBusy = connBusyState[0], setConnBusy = connBusyState[1]
+        var testBusyState = useState('')
+        var testBusy = testBusyState[0], setTestBusy = testBusyState[1]
+        var hostKeyInfoState = useState({})
+        var hostKeyInfo = hostKeyInfoState[0], setHostKeyInfo = hostKeyInfoState[1]
+        // 待确认主机的「填指纹确认」弹窗：{ alias, pending, value, busy }
+        var hkConfirmPair = useState(null)
+        var hkConfirm = hkConfirmPair[0], setHkConfirm = hkConfirmPair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -683,12 +788,101 @@
             setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
           })
         }
+        // 从弹窗当前表单取档案与凭据做连通性探测：临时值不落盘，编辑时留空的凭据字段沿用已保存值。
+        var testAct = function () {
+          if (!editing) return
+          var f = editing.fields
+          var alias = f.alias.trim(), host = f.host.trim(), username = f.username.trim()
+          var port = Number(f.port)
+          if (!alias || !host || !username || !Number.isInteger(port) || port < 1 || port > 65535) {
+            patchEditing(function (e) { e.err = t('invalid'); e.testNote = null })
+            return
+          }
+          var cred = {}
+          Object.keys(editing.cred).forEach(function (k) { if (editing.cred[k]) cred[k] = editing.cred[k] })
+          setTestBusy(alias)
+          patchEditing(function (e) { e.err = ''; e.testNote = null })
+          post(CONN_TEST_PATH, {
+            alias: alias,
+            profile: { host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() },
+            credential: cred,
+          }, function (data) {
+            setTestBusy('')
+            var note = (data && data.ok)
+              ? { tone: 'ok', text: fmt(t('connOK'), { t: fmtMs(data.elapsedMs) }) }
+              : { tone: 'err', text: fmt(t('connFail'), { e: (data && data.error) || 'unknown' }) }
+            patchEditing(function (e) { if (e) e.testNote = note })
+          }, function (e) {
+            setTestBusy('')
+            patchEditing(function (x) { if (x) x.testNote = { tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) } })
+          })
+        }
+        var loadHostKeys = function () {
+          if (!post) return
+          draft.rows.forEach(function (r) {
+            post(CONN_HOSTKEY_PATH, { alias: r.alias, action: 'show' }, function (data) {
+              if (!data || !data.ok) return
+              setHostKeyInfo(function (prev) {
+                var next = {}
+                Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+                next[r.alias] = data
+                return next
+              })
+            }, function () {})
+          })
+        }
+        var hostKeyClearAct = function (r) {
+          post(CONN_HOSTKEY_PATH, { alias: r.alias, action: 'clear' }, function (data) {
+            if (data && data.ok) {
+              setHostKeyInfo(function (prev) {
+                var next = {}
+                Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+                next[r.alias] = data
+                return next
+              })
+              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyCleared') })
+            }
+          }, function (e) {
+            setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
+          })
+        }
+        var openHkConfirm = function (r) {
+          var info = hostKeyInfo[r.alias] || {}
+          setHkConfirm({ alias: r.alias, pending: info.pending || info.recorded || '', value: '', busy: '' })
+        }
+        var submitHkConfirm = function () {
+          if (!hkConfirm || hkConfirm.busy) return
+          var alias = hkConfirm.alias
+          var supplied = (hkConfirm.value || '').trim()
+          if (!supplied) {
+            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '', err: t('hostKeyConfirmPlaceholder') }) })
+            return
+          }
+          setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '1', err: '' }) })
+          post(CONN_HOSTKEY_PATH, { alias: hkConfirm.alias, action: 'confirm', fingerprint: supplied }, function (data) {
+            setHkConfirm(null)
+            if (data && data.ok) {
+              setHostKeyInfo(function (prev) {
+                var next = {}
+                Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+                next[alias] = data
+                return next
+              })
+              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyConfirmed') })
+            }
+          }, function (e) {
+            setHkConfirm(function (prev) {
+              return Object.assign({}, prev, { busy: '', err: (e && e.message) || String(e) })
+            })
+          })
+        }
         var connMap = {}
         conns.forEach(function (c) { if (c.alias) connMap[c.alias] = c })
 
         // 宿主 revision 变化（外部保存 / 刷新）时同步草稿。
         useEffect(function () { setDraft(draftFrom(value)) }, [revision, status])
         useEffect(function () { refresh() }, [api, revision, editing && editing.fields.alias, draft.rows.length])
+        useEffect(function () { loadHostKeys() }, [revision, draft.rows.length])
         useEffect(function () {
           if (!sessionId) return
           loadConns()
@@ -699,7 +893,7 @@
         var openAdd = function () {
           setEditing({
             index: -1,
-            fields: { alias: '', host: '', port: '22', username: '', auth: 'password' },
+            fields: { alias: '', host: '', port: '22', username: '', auth: 'password', hostKey: '' },
             cred: {}, err: '',
           })
         }
@@ -707,7 +901,7 @@
           var r = draft.rows[i]
           setEditing({
             index: i,
-            fields: { alias: r.alias, host: r.host, port: r.port, username: r.username, auth: r.auth },
+            fields: { alias: r.alias, host: r.host, port: r.port, username: r.username, auth: r.auth, hostKey: r.hostKey || '' },
             cred: {}, err: '',
           })
         }
@@ -769,7 +963,7 @@
             patchEditing(function (e) { e.err = fmt(t('dupAlias'), { a: alias }) })
             return
           }
-          var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth }
+          var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() }
           var rows = draft.rows.slice()
           if (editing.index >= 0) rows[editing.index] = newRow
           else rows.push(newRow)
@@ -921,6 +1115,20 @@
                         live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmt(t('connLease'), { t: fmtMs(live.remainingMs) })) : null,
                       ),
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
+                      hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
+                        h('span', {
+                          className: 'dshssh-badge' + (hostKeyInfo[r.alias].mode === 'pending' ? ' dshssh-pending' : ''),
+                        },
+                          hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
+                            : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown')
+                              : hostKeyInfo[r.alias].mode === 'pending' ? t('hostKeyPending') : t('hostKeyNone')),
+                        (hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                          ? h('code', {
+                              className: 'dshssh-fp',
+                              title: hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded,
+                            }, hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                          : null,
+                      ) : null,
                     ),
                     (writable || live) ? h('div', { className: 'dshssh-row' },
                       live ? h('button', {
@@ -932,6 +1140,12 @@
                         onClick: function () { connAct(live, false) },
                       }, t('connDisconnect')) : null,
                       writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
+                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].mode === 'pending')
+                        ? h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: function () { openHkConfirm(r) } }, t('hostKeyConfirm'))
+                        : null,
+                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].recorded)
+                        ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { hostKeyClearAct(r) } }, t('hostKeyClear'))
+                        : null,
                       writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')) : null,
                     ) : null,
                   )
@@ -1004,9 +1218,16 @@
           editing ? h(HostDialog, {
             t: t, editing: editing, credInfo: credInfo, writable: writable,
             setField: setField, setCred: setCred,
-            onSave: commitHost,
+            onSave: commitHost, onTest: testAct, testBusy: testBusy,
             onCancel: function () { setEditing(null); setMsg(null) },
             onClearCred: clearCred,
+          }) : null,
+
+          hkConfirm ? h(HostKeyConfirmDialog, {
+            t: t, value: hkConfirm,
+            onValue: function (v) { setHkConfirm(function (prev) { return Object.assign({}, prev, { value: v, err: '' }) }) },
+            onSubmit: submitHkConfirm,
+            onCancel: function () { setHkConfirm(null) },
           }) : null,
         )
       }
