@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
   fingerprintOf, normalizeFingerprint, readKnownHostKey, readPendingHostKey,
-  writeKnownHostKey, deleteKnownHostKey, confirmHostKey, createHostKeyGate, makeHostVerifier,
+  writePendingHostKey, writeKnownHostKey, deleteKnownHostKey, confirmHostKey, createHostKeyGate, makeHostVerifier,
 } from './lib/hostkeys.js'
 
 // 简易内存凭据服务：模拟 readRecord/modifyRecord/deleteRecord。
@@ -30,7 +30,24 @@ const keyBlobB = Buffer.from('fake-public-key-beta-DIFFERENT')
 const fpA = 'SHA256:' + createHash('sha256').update(keyBlobA).digest('base64url')
 const fpB = 'SHA256:' + createHash('sha256').update(keyBlobB).digest('base64url')
 const profile = { alias: 'srv', host: '10.0.0.9', port: 22, username: 'root', auth: 'password' }
+// 合法的待确认记录：grant kind + payload.status='pending'（旧的 kind:'pending' 会拖垮 DSH，绝不再用）。
+const pendingSeed = (fingerprint) => ({ 'dsh-ssh/hostkey-srv': { kind: 'grant', payload: { fingerprint, host: '10.0.0.9', port: 22, status: 'pending' } } })
 const grantSeed = (fingerprint) => ({ 'dsh-ssh/hostkey-srv': { kind: 'grant', payload: { fingerprint, host: '10.0.0.9', port: 22 } } })
+
+// 回归：写出的记录必须是 DSH 合法 kind（grant），待确认靠 payload.status 区分。
+{
+  const creds = memCredentials()
+  await writePendingHostKey(creds, 'srv', { fingerprint: fpA, host: '10.0.0.9', port: 22 })
+  const rec = creds.records.get('dsh-ssh/hostkey-srv')
+  assert.equal(rec.kind, 'grant', '待确认记录也必须用合法 grant kind')
+  assert.equal(rec.payload.status, 'pending')
+  assert.equal(Object.keys(rec).sort().join(','), 'kind,payload', '记录只有 kind/payload 两个顶层字段')
+  const creds2 = memCredentials()
+  await writeKnownHostKey(creds2, 'srv', { fingerprint: fpA, host: '10.0.0.9', port: 22 })
+  const rec2 = creds2.records.get('dsh-ssh/hostkey-srv')
+  assert.equal(rec2.kind, 'grant')
+  assert.equal(rec2.payload.status, 'trusted')
+}
 
 // 指纹计算与 OpenSSH 格式一致（base64url，无尾部 =）。
 {
@@ -65,7 +82,7 @@ const grantSeed = (fingerprint) => ({ 'dsh-ssh/hostkey-srv': { kind: 'grant', pa
 }
 // 重复连接（pending 已存在、指纹一致）：仍拒绝，事件 pending，不重复写。
 {
-  const creds = memCredentials({ 'dsh-ssh/hostkey-srv': { kind: 'pending', payload: { fingerprint: fpA, host: '10.0.0.9', port: 22 } } })
+  const creds = memCredentials(pendingSeed(fpA))
   const events = []
   const verifier = makeHostVerifier({ credentials: creds, profile, onEvent: (e) => events.push(e) })
   let permitted = null
@@ -76,7 +93,7 @@ const grantSeed = (fingerprint) => ({ 'dsh-ssh/hostkey-srv': { kind: 'grant', pa
 }
 // pending 期间指纹变化：拒绝、事件 pending 带 expected（旧指纹）。
 {
-  const creds = memCredentials({ 'dsh-ssh/hostkey-srv': { kind: 'pending', payload: { fingerprint: fpA, host: '10.0.0.9', port: 22 } } })
+  const creds = memCredentials(pendingSeed(fpA))
   const events = []
   const verifier = makeHostVerifier({ credentials: creds, profile, onEvent: (e) => events.push(e) })
   let permitted = null
@@ -88,7 +105,7 @@ const grantSeed = (fingerprint) => ({ 'dsh-ssh/hostkey-srv': { kind: 'grant', pa
 }
 // 带外确认 confirm：填入一致 → 升级为 grant；确认后连接放行。
 {
-  const creds = memCredentials({ 'dsh-ssh/hostkey-srv': { kind: 'pending', payload: { fingerprint: fpA, host: '10.0.0.9', port: 22 } } })
+  const creds = memCredentials(pendingSeed(fpA))
   const result = await confirmHostKey(creds, 'srv', fpA)
   assert.equal(result.fingerprint, fpA)
   assert.equal(await readPendingHostKey(creds, 'srv'), null, 'pending 已清除')
@@ -102,7 +119,7 @@ const grantSeed = (fingerprint) => ({ 'dsh-ssh/hostkey-srv': { kind: 'grant', pa
 }
 // confirm 指纹不一致 → 拒绝确认，且不升级。
 {
-  const creds = memCredentials({ 'dsh-ssh/hostkey-srv': { kind: 'pending', payload: { fingerprint: fpA, host: 'h', port: 22 } } })
+  const creds = memCredentials({ 'dsh-ssh/hostkey-srv': { kind: 'grant', payload: { fingerprint: fpA, host: 'h', port: 22, status: 'pending' } } })
   let err = null
   try { await confirmHostKey(creds, 'srv', fpB) } catch (e) { err = e }
   assert.equal(err?.code, 'HOST_KEY_CONFIRM_MISMATCH')

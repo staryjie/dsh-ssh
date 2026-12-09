@@ -306,7 +306,7 @@ const owner = { principal: { kind: 'owner' } }
 {
   const fp = 'SHA256:confirmtest0123456789abcdef'
   const records = new Map([['dsh-ssh/hostkey-alpha', {
-    kind: 'pending', payload: { fingerprint: fp, host: '10.0.0.1', port: 22 },
+    kind: 'grant', payload: { fingerprint: fp, host: '10.0.0.1', port: 22, status: 'pending' },
   }]])
   const creds = {
     async readRecord(k) { return records.get(k) || null },
@@ -335,7 +335,8 @@ const owner = { principal: { kind: 'owner' } }
   res = mockResponse()
   await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha', action: 'confirm', fingerprint: 'SHA256:wrong' }) }), res, owner)
   assert.equal(res.statusCode, 400)
-  assert.equal(records.get('dsh-ssh/hostkey-alpha').kind, 'pending')
+  assert.equal(records.get('dsh-ssh/hostkey-alpha').payload.status, 'pending', '错误指纹后仍为 pending')
+  assert.equal(records.get('dsh-ssh/hostkey-alpha').kind, 'grant', 'kind 始终合法')
 
   // confirm 正确指纹 → 200，升级为 recorded
   res = mockResponse()
