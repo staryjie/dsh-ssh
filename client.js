@@ -471,9 +471,9 @@
         '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
         '.dshssh-badge{font-size:10px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);color:var(--dsw-alias-label-secondary)}',
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
-        '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap}',
-        '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);word-break:break-all}',
-        '.dshssh-fp-block{display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.12));line-height:1.5}',
+        '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0;flex-wrap:nowrap}',
+        '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.dshssh-fp-block{display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.12));line-height:1.5;white-space:normal;word-break:break-all;overflow:visible}',
         '.dshssh-badge.dshssh-pending{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
         '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
@@ -1095,18 +1095,21 @@
                         live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmt(t('connLease'), { t: fmtMs(live.remainingMs) })) : null,
                       ),
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
+                      hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
+                        h('span', {
+                          className: 'dshssh-badge' + (hostKeyInfo[r.alias].mode === 'pending' ? ' dshssh-pending' : ''),
+                        },
+                          hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
+                            : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown')
+                              : hostKeyInfo[r.alias].mode === 'pending' ? t('hostKeyPending') : t('hostKeyNone')),
+                        (hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                          ? h('code', {
+                              className: 'dshssh-fp',
+                              title: hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded,
+                            }, hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                          : null,
+                      ) : null,
                     ),
-                    hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
-                      h('span', {
-                        className: 'dshssh-badge' + (hostKeyInfo[r.alias].mode === 'pending' ? ' dshssh-pending' : ''),
-                      },
-                        hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
-                          : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown')
-                            : hostKeyInfo[r.alias].mode === 'pending' ? t('hostKeyPending') : t('hostKeyNone')),
-                      (hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
-                        ? h('code', { className: 'dshssh-fp' }, hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
-                        : null,
-                    ) : null,
                     (writable || live) ? h('div', { className: 'dshssh-row' },
                       h('button', {
                         type: 'button', className: 'dshssh-btn', disabled: testBusy === r.alias,
