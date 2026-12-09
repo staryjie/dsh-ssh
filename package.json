@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-ssh",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "DSH Desktop SSH/SFTP 工具插件：让 Agent 按档案主动连接远程服务器，执行命令并传输文件。",
