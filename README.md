@@ -6,7 +6,7 @@
 
 - **核心能力**
   - 按预配置档案连接服务器，支持密码与私钥两种认证
-  - 21 个 Agent 工具：远程命令执行，以及 SFTP 列目录、上传、下载、读写、建目录、删除、重命名、stat、chmod/chown、符号链接等全套操作
+  - 23 个 Agent 工具：远程命令执行，以及 SFTP 列目录、上传、下载、读写、建目录、删除、重命名、stat、chmod/chown、符号链接等全套操作
   - 每条连接独立计时，支持 `30m` / `1h` / `6h` / `1d` 等自定义时限，到期自动断开，可随时续期
   - 配置导入/导出：把主机档案与登录凭据打包成加密备份，换机或换 profile 时一键迁移
 - **安全设计**：凭据存于 DSH 凭据服务而非明文配置，连接按会话隔离，本机路径限制在会话工作区内（详见下方「设计要点」）
@@ -79,10 +79,10 @@
 
 换机或换 profile 时，可以把主机档案和登录凭据打包迁移。在任一配置入口的「配置备份 / 恢复」卡片里：
 
-- **导出**：输入备份密码（至少 8 位），点「导出备份」，浏览器会下载一个 `dsh-ssh-backup-*.json` 文件。密码不写进文件；凭据用该密码派生密钥做 AES-256-GCM 加密，没有密码解不开。
+- **导出**：输入备份密码（至少 6 位），点「导出备份」，浏览器会下载一个 `dsh-ssh-backup-*.json` 文件。密码不写进文件；凭据用该密码派生密钥做 AES-256-GCM 加密，没有密码解不开。
 - **恢复**：把备份 JSON 粘进文本框或点「选择文件」，先点「预览」确认档案数和凭据是否包含，再点「导入」。同名档案以备份为准覆盖，其余档案保留，即「合并」策略。含凭据的备份必须输入导出时的密码才能解出凭据；密码错只会让凭据无法恢复，档案仍可导入。
 
-也可以让 Agent 通过工具完成同样的事（`ssh_export_backup` / `ssh_preview_backup` / `ssh_import_backup`），参数与界面一致，适合自动化。注意备份文件含加密凭据，请妥善保管，别提交到公开仓库。
+也可以让 Agent 通过工具完成同样的事（`ssh_export_backup` / `ssh_import_backup`；后者带 `previewOnly=true` 时只预览、不写入），参数与界面一致，适合自动化。注意备份文件含加密凭据，请妥善保管，别提交到公开仓库。
 
 ## 列出已配置凭据的档案
 
@@ -137,8 +137,7 @@ ssh_set_credential {
 | `ssh_delete_credential` | 删除某个档案已保存的登录凭据 |
 | `ssh_list_credentials` | 列出已配置凭据的档案别名（不含密码/私钥） |
 | `ssh_export_backup` | 导出主机档案与加密凭据的备份 JSON（需密码） |
-| `ssh_preview_backup` | 预览备份文件的档案数/凭据数（不修改配置） |
-| `ssh_import_backup` | 合并导入备份，同名档案以备份为准 |
+| `ssh_import_backup` | 导入备份；带 `previewOnly=true` 时只预览不写入，正常导入时同名档案以备份为准 |
 
 时限字符串支持：`30m`、`1h`、`6h`、`1d`，也支持 `90 分钟`、`2 小时`、`500ms`；纯数字按小时计，最大 24 小时。工具参数也可直接传数字（毫秒）。
 
@@ -155,11 +154,106 @@ SFTP 文件读写说明：
 - `ssh_sftp_remove` 与 `ssh_sftp_rename` 的 `overwrite` 是不可逆操作，Agent 应先 `ssh_sftp_stat` 确认目标。
 - `ssh_sftp_upload` / `ssh_sftp_download` 的本机路径相对会话工作区解析，不能读取或写入工作区外的本机文件。
 
-## 时限示例
+## 快速上手：从零到第一次连接
+
+下面以「让 Agent 查看远程服务器 `prod-web` 的磁盘占用」为例，走一遍完整流程。
+
+**第 1 步 · 配置档案和凭据（只做一次）**
+
+在配置卡添加一个主机档案：别名 `prod-web`、地址填服务器 IP、端口 `22`、用户名 `deploy`、认证方式选「私钥」并填本机私钥路径，保存。档案进入配置、凭据进入 DSH 凭据服务，之后不用重复。
+
+**第 2 步 · 连接**
+
+对 Agent 说：「连一下 prod-web，六小时后自动断开」。Agent 会调用：
+
+```
+ssh_connect { "profile": "prod-web", "ttl": "6h" }
+```
+
+返回的连接 ID（形如 `c3f1a2...`）要记下来，后续操作都靠它定位这条连接。不写 `ttl` 时用配置卡里的默认时限。
+
+**第 3 步 · 执行远程命令**
+
+对 Agent 说：「看看磁盘占用」。Agent 调用：
+
+```
+ssh_exec { "connectionId": "c3f1a2...", "command": "df -h" }
+```
+
+**第 4 步 · 断开**
+
+对 Agent 说「断开吧」，会调用 `ssh_disconnect`。即使忘断开，连接也会在第 2 步指定的时限到期时自动关闭；中途想延长，用 `ssh_renew`。
+
+## SFTP 操作示例
+
+所有 SFTP 工具都先要一条有效连接的 `connectionId`。下面都是 Agent 实际下发的参数。
+
+**列目录 / 看元信息**
+
+```
+ssh_sftp_list { "connectionId": "...", "path": "/var/log" }
+ssh_sftp_stat { "connectionId": "...", "path": "/etc/hosts" }
+```
+
+`stat` 返回类型、大小、权限、属主属组和时间——删除或覆盖前先用它确认目标，是个好习惯。
+
+**读文件**
+
+```
+ssh_sftp_read { "connectionId": "...", "path": "/etc/hosts" }
+```
+
+默认按 UTF-8 文本读，最多 64 KiB；二进制内容加 `"encoding": "base64"`（上限 1 MiB）。更大的文件用 `ssh_sftp_download` 拉到本地再处理。
+
+**写文件**
+
+```
+ssh_sftp_write {
+  "connectionId": "...",
+  "remotePath": "/srv/app/config.yml",
+  "content": "key: value\n",
+  "flag": "w"
+}
+```
+
+`flag`：`w` 覆盖（默认）、`a` 追加、`wx` 仅当文件不存在时新建。`mode` 是新建文件的权限位，十进制表示的八进制，如 `420` 即 0644。
+
+**上传 / 下载**
+
+```
+ssh_sftp_upload   { "connectionId": "...", "localPath": "report.csv", "remotePath": "/tmp/report.csv" }
+ssh_sftp_download { "connectionId": "...", "remotePath": "/var/log/app.log", "localPath": "app.log" }
+```
+
+本机路径相对会话工作区解析，不能读写工作区外的本机文件。
+
+**建目录 / 改权限**
+
+```
+ssh_sftp_mkdir { "connectionId": "...", "path": "/srv/app/logs", "recursive": true }
+ssh_sftp_chmod { "connectionId": "...", "path": "/srv/app/run.sh", "mode": 493 }
+```
+
+`493` 即 0755、`420` 即 0644。远程父目录须已存在（`recursive: true` 可逐级创建）。
+
+**重命名 / 删除（不可逆，先 stat）**
+
+```
+ssh_sftp_rename { "connectionId": "...", "oldPath": "/tmp/a.txt", "newPath": "/tmp/b.txt" }
+ssh_sftp_remove { "connectionId": "...", "path": "/tmp/b.txt" }
+```
+
+删非空目录要加 `"recursive": true`；`rename` 加 `"overwrite": true` 会先删除目标，两者都不可恢复。
+
+## 连接时限（TTL）
+
+每条连接从建立时独立计时，到期自动断开；续期从调用时刻重新计时，不影响其他连接。
+
+时限字符串：`30m`（分钟）、`1h`（小时）、`6h`、`1d`（天），也接受 `90 分钟`、`2 小时`、`500ms`；纯数字按小时计，最大 24 小时。工具参数也可直接传毫秒数。连接不指定时限时用配置卡的默认值（`30m / 1h / 6h / 1d`，默认 `1h`）。
 
 - 用户说「连 prod-web，一小时后断」→ `ssh_connect(profile="prod-web", ttl="1h")`
 - 用户说「再续六小时」→ `ssh_renew(connectionId="...", ttl="6h")`
-- 用户说「列出我的连接」→ `ssh_connections()`
+- 用户说「列出我的连接」→ `ssh_connections()`（含到期时间与剩余毫秒）
 
 ## 已知限制
 
