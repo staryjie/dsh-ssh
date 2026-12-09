@@ -1,0 +1,7 @@
+url: https://github.com/staryjie/dsh-ssh
+name: staryjie/dsh-ssh
+category: remote
+description:
+  en: 'SSH/SFTP plugin for DSH Desktop: let agents connect to remote servers per profile, run commands, and transfer files.'
+  zh: 'DSH Desktop 的 SSH/SFTP 插件：让 Agent 按档案连接远程服务器、执行命令并传输文件。'
+icon: https://raw.githubusercontent.com/staryjie/dsh-ssh/main/assets/icon-180.png
