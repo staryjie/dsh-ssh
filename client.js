@@ -144,6 +144,7 @@
         connFailed: '操作失败：%e',
         connTTL: '时长',
         connRemaining: '剩余 %t',
+        connLease: '租期还剩 %t',
         connExpires: '到期 %t',
         connRefreshHint: '每 3 秒自动刷新',
         connGuideDesc: '查看本会话已连接的主机，并续期或断开。',
@@ -242,6 +243,7 @@
         connFailed: 'Action failed: %e',
         connTTL: 'TTL',
         connRemaining: '%t left',
+        connLease: '%t of lease left',
         connExpires: 'expires %t',
         connRefreshHint: 'Auto-refresh every 3s',
         connGuideDesc: 'See hosts connected in this session; renew or disconnect them.',
@@ -303,6 +305,13 @@
         if (h) return h + 'h ' + m + 'm'
         if (m) return m + 'm ' + s + 's'
         return s + 's'
+      }
+      // 一次性提示：3 秒后按引用相等清除自己那条，避免误清后续消息。
+      function flashMsg(setFn, obj) {
+        setFn(obj)
+        setTimeout(function () {
+          setFn(function (prev) { return prev === obj ? null : prev })
+        }, 3000)
       }
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
@@ -421,8 +430,8 @@
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
         '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
-        '.dshssh-renew{color:var(--dsw-alias-state-success-primary,#34c759)}',
-        '.dshssh-stop{color:var(--dsw-alias-state-error-primary,#ff453a)}',
+        '.dshssh-btn.dshssh-renew{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
+        '.dshssh-btn.dshssh-stop{color:var(--dsw-alias-state-error-primary,#ff453a);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 55%,transparent)}',
         '.dshssh-btn{font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap}',
         '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-btn:disabled{opacity:.5;cursor:default}',
@@ -669,7 +678,7 @@
             ? { sessionId: sessionId, id: c.id, ttl: draft.defaultTtl }
             : { sessionId: sessionId, id: c.id }
           post(renew ? CONN_RENEW_PATH : CONN_DISCONNECT_PATH, body, function () {
-            setConnBusy(''); setMsg({ tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
+            setConnBusy(''); flashMsg(setMsg, { tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
           }, function (e) {
             setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
           })
@@ -909,7 +918,7 @@
                       h('div', { className: 'dshssh-host-title' },
                         h('span', null, r.alias),
                         h('span', { className: 'dshssh-badge' }, r.auth === 'privateKey' ? t('authKey') : t('authPassword')),
-                        live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmtMs(live.remainingMs)) : null,
+                        live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmt(t('connLease'), { t: fmtMs(live.remainingMs) })) : null,
                       ),
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
                     ),
@@ -1053,7 +1062,7 @@
           setNote(null)
           post(path, body, function (data) {
             setBusy('')
-            setNote({ tone: 'ok', text: okText })
+            flashMsg(setNote, { tone: 'ok', text: okText })
             load()
           }, function (e) {
             setBusy('')
@@ -1075,18 +1084,18 @@
               h('div', { className: 'dshssh-host-main' },
                 h('div', { className: 'dshssh-host-title' },
                   h('span', null, r.alias || r.id),
-                  h('span', { className: 'dshssh-badge' }, fmt(t('connRemaining'), { t: fmtMs(r.remainingMs) })),
+                  h('span', { className: 'dshssh-badge' }, fmt(t('connLease'), { t: fmtMs(r.remainingMs) })),
                 ),
                 h('div', { className: 'dshssh-host-meta' }, r.username + '@' + r.host + ':' + r.port + ' · ' + fmt(t('connExpires'), { t: new Date(r.expiresAt).toLocaleTimeString() })),
               ),
               h('div', { className: 'dshssh-row' },
                 h('button', {
-                  type: 'button', className: 'dshssh-btn',
+                  type: 'button', className: 'dshssh-btn dshssh-renew',
                   disabled: busy === r.id,
                   onClick: function () { act(CONN_RENEW_PATH, { sessionId: sessionId, id: r.id, ttl: ttl }, t('connRenewed')) },
                 }, busy === r.id ? '…' : t('connRenew')),
                 h('button', {
-                  type: 'button', className: 'dshssh-btn',
+                  type: 'button', className: 'dshssh-btn dshssh-stop',
                   disabled: busy === r.id,
                   onClick: function () { act(CONN_DISCONNECT_PATH, { sessionId: sessionId, id: r.id }, t('connDisconnected')) },
                 }, t('connDisconnect')),
