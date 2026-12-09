@@ -72,13 +72,20 @@
         fieldPort: '端口',
         fieldUser: '用户名',
         fieldHostKey: '固定主机指纹（可选）',
-        hostKeyPlaceholder: 'SHA256:...（留空则首次连接自动记录）',
-        hostKeyHint: '留空 = 首次连接自动记录指纹并在以后校验（TOFU）；填入后只接受该指纹，可用 ssh-keygen -lf 获取。',
+        hostKeyPlaceholder: 'SHA256:...（留空则首次连接需带外确认）',
+        hostKeyHint: '留空 = 首次连接会记下待确认指纹并拒绝连接，需在服务器用 ssh-keygen -lf 核对后点「确认指纹」；填入后只接受该固定指纹。',
         hostKeyPinned: '固定指纹',
-        hostKeyKnown: '已记录指纹',
-        hostKeyNone: '未记录',
+        hostKeyKnown: '已确认指纹',
+        hostKeyPending: '待确认指纹',
+        hostKeyNone: '未确认',
         hostKeyClear: '清除密钥',
-        hostKeyCleared: '已清除该主机密钥记录，下次连接将重新记录。',
+        hostKeyCleared: '已清除该主机密钥记录，下次连接将重新要求确认。',
+        hostKeyConfirm: '确认指纹',
+        hostKeyConfirmTitle: '确认主机指纹',
+        hostKeyConfirmHint: '请在服务器上执行 ssh-keygen -lf <主机公钥文件> 获取指纹，核对与下方一致后填入：',
+        hostKeyConfirmPlaceholder: 'SHA256:...（从服务器核对得到）',
+        hostKeyConfirmSubmit: '确认并记住',
+        hostKeyConfirmed: '主机指纹已确认，现在可以连接。',
         fieldAuth: '认证方式',
         authPassword: '密码',
         authKey: 'SSH 私钥',
@@ -183,13 +190,20 @@
         fieldPort: 'Port',
         fieldUser: 'Username',
         fieldHostKey: 'Pinned host fingerprint (optional)',
-        hostKeyPlaceholder: 'SHA256:... (blank = auto-record on first connect)',
-        hostKeyHint: 'Blank = record the fingerprint on first connect and verify thereafter (TOFU); when set, only this fingerprint is accepted. Get it with ssh-keygen -lf.',
+        hostKeyPlaceholder: 'SHA256:... (blank = out-of-band confirmation on first connect)',
+        hostKeyHint: 'Blank = first connect records a pending fingerprint and refuses the connection; verify it on the server with ssh-keygen -lf then click "Confirm key". When set, only this pinned fingerprint is accepted.',
         hostKeyPinned: 'Pinned',
-        hostKeyKnown: 'Recorded',
-        hostKeyNone: 'Not recorded',
+        hostKeyKnown: 'Confirmed',
+        hostKeyPending: 'Awaiting confirmation',
+        hostKeyNone: 'Not confirmed',
         hostKeyClear: 'Clear key',
-        hostKeyCleared: 'Host key record cleared; it will be re-recorded on next connect.',
+        hostKeyCleared: 'Host key record cleared; next connect will require confirmation again.',
+        hostKeyConfirm: 'Confirm key',
+        hostKeyConfirmTitle: 'Confirm host fingerprint',
+        hostKeyConfirmHint: 'Run ssh-keygen -lf <host public key> on the server, compare it with the value below, then enter it:',
+        hostKeyConfirmPlaceholder: 'SHA256:... (verified from server)',
+        hostKeyConfirmSubmit: 'Confirm and remember',
+        hostKeyConfirmed: 'Host fingerprint confirmed; you can connect now.',
         fieldAuth: 'Auth',
         authPassword: 'Password',
         authKey: 'SSH private key',
@@ -459,6 +473,8 @@
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
         '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap}',
         '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);word-break:break-all}',
+        '.dshssh-fp-block{display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.12));line-height:1.5}',
+        '.dshssh-badge.dshssh-pending{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
         '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
         '.dshssh-btn.dshssh-renew{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
@@ -467,6 +483,7 @@
         '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-btn:disabled{opacity:.5;cursor:default}',
         '.dshssh-btn[data-primary="1"]{background:var(--dsw-alias-link,currentColor);border-color:transparent;color:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff))}',
+        '.dshssh-btn.dshssh-confirm{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-note{font-size:12px;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 12%,transparent);color:var(--dsw-alias-label-primary)}',
         '.dshssh-note[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 12%,transparent)}',
         '.dshssh-note[data-tone="err"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 12%,transparent)}',
@@ -642,6 +659,42 @@
         ))
       }
 
+      // 待确认主机指纹的确认弹窗：展示待确认指纹，要求带外核对后填入同样指纹。
+      function HostKeyConfirmDialog(p) {
+        var t = p.t, c = p.value
+        if (!c) return null
+        return h('div', {
+          className: 'dshssh-modal',
+          onMouseDown: function (ev) { if (ev.target === ev.currentTarget && !c.busy) p.onCancel() },
+        }, h('div', { className: 'dshssh-modal-inner' },
+          h('div', { className: 'dshssh-modal-title' },
+            h('span', null, t('hostKeyConfirmTitle') + ' · ' + (c.alias || '')),
+          ),
+          h('div', { className: 'dshssh-fields' },
+            h('p', { className: 'dshssh-hint' }, t('hostKeyConfirmHint')),
+            c.pending ? h('code', { className: 'dshssh-fp dshssh-fp-block' }, c.pending) : null,
+            h('div', { className: 'dshssh-f' },
+              h('input', {
+                className: 'dshssh-ta dshssh-bk-ta', type: 'text', value: c.value,
+                placeholder: t('hostKeyConfirmPlaceholder'),
+                disabled: !!c.busy,
+                onChange: function (ev) { p.onValue(ev.target.value) },
+              }),
+            ),
+            c.err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, c.err) : null,
+          ),
+          h('div', { className: 'dshssh-row' },
+            h('button', {
+              type: 'button', className: 'dshssh-btn', 'data-primary': '1',
+              disabled: !!c.busy, onClick: p.onSubmit,
+            }, c.busy ? '…' : t('hostKeyConfirmSubmit')),
+            h('button', {
+              type: 'button', className: 'dshssh-btn', disabled: !!c.busy, onClick: p.onCancel,
+            }, t('cancel')),
+          ),
+        ))
+      }
+
       function Page(p) {
         var t = p.t, save = resolveSave(p), remote = p.remote
         ensureCss()
@@ -677,6 +730,9 @@
         var testBusy = testBusyState[0], setTestBusy = testBusyState[1]
         var hostKeyInfoState = useState({})
         var hostKeyInfo = hostKeyInfoState[0], setHostKeyInfo = hostKeyInfoState[1]
+        // 待确认主机的「填指纹确认」弹窗：{ alias, pending, value, busy }
+        var hkConfirmPair = useState(null)
+        var hkConfirm = hkConfirmPair[0], setHkConfirm = hkConfirmPair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -768,6 +824,36 @@
             }
           }, function (e) {
             setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
+          })
+        }
+        var openHkConfirm = function (r) {
+          var info = hostKeyInfo[r.alias] || {}
+          setHkConfirm({ alias: r.alias, pending: info.pending || info.recorded || '', value: '', busy: '' })
+        }
+        var submitHkConfirm = function () {
+          if (!hkConfirm || hkConfirm.busy) return
+          var alias = hkConfirm.alias
+          var supplied = (hkConfirm.value || '').trim()
+          if (!supplied) {
+            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '', err: t('hostKeyConfirmPlaceholder') }) })
+            return
+          }
+          setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '1', err: '' }) })
+          post(CONN_HOSTKEY_PATH, { alias: hkConfirm.alias, action: 'confirm', fingerprint: supplied }, function (data) {
+            setHkConfirm(null)
+            if (data && data.ok) {
+              setHostKeyInfo(function (prev) {
+                var next = {}
+                Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+                next[alias] = data
+                return next
+              })
+              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyConfirmed') })
+            }
+          }, function (e) {
+            setHkConfirm(function (prev) {
+              return Object.assign({}, prev, { busy: '', err: (e && e.message) || String(e) })
+            })
           })
         }
         var connMap = {}
@@ -1011,10 +1097,15 @@
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
                     ),
                     hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
-                      h('span', { className: 'dshssh-badge' },
+                      h('span', {
+                        className: 'dshssh-badge' + (hostKeyInfo[r.alias].mode === 'pending' ? ' dshssh-pending' : ''),
+                      },
                         hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
-                          : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown') : t('hostKeyNone')),
-                      hostKeyInfo[r.alias].recorded ? h('code', { className: 'dshssh-fp' }, hostKeyInfo[r.alias].recorded) : null,
+                          : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown')
+                            : hostKeyInfo[r.alias].mode === 'pending' ? t('hostKeyPending') : t('hostKeyNone')),
+                      (hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                        ? h('code', { className: 'dshssh-fp' }, hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                        : null,
                     ) : null,
                     (writable || live) ? h('div', { className: 'dshssh-row' },
                       h('button', {
@@ -1030,6 +1121,9 @@
                         onClick: function () { connAct(live, false) },
                       }, t('connDisconnect')) : null,
                       writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
+                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].mode === 'pending')
+                        ? h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: function () { openHkConfirm(r) } }, t('hostKeyConfirm'))
+                        : null,
                       (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].recorded)
                         ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { hostKeyClearAct(r) } }, t('hostKeyClear'))
                         : null,
@@ -1108,6 +1202,13 @@
             onSave: commitHost,
             onCancel: function () { setEditing(null); setMsg(null) },
             onClearCred: clearCred,
+          }) : null,
+
+          hkConfirm ? h(HostKeyConfirmDialog, {
+            t: t, value: hkConfirm,
+            onValue: function (v) { setHkConfirm(function (prev) { return Object.assign({}, prev, { value: v, err: '' }) }) },
+            onSubmit: submitHkConfirm,
+            onCancel: function () { setHkConfirm(null) },
           }) : null,
         )
       }

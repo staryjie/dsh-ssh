@@ -228,7 +228,7 @@ const owner = { principal: { kind: 'owner' } }
   assert.ok(JSON.parse(res.body).message.includes('ghost'))
 }
 
-// hostkey：show 未记录 → recorded=null, mode=unrecorded
+// hostkey：show 未记录 → recorded=null, pending=null, mode=unrecorded
 {
   const route = webServer.routes.get('exact ' + CONN_ROUTE_HOSTKEY)
   const res = mockResponse()
@@ -237,7 +237,54 @@ const owner = { principal: { kind: 'owner' } }
   const data = JSON.parse(res.body)
   assert.equal(data.ok, true)
   assert.equal(data.recorded, null)
+  assert.equal(data.pending, null)
   assert.equal(data.mode, 'unrecorded')
+}
+
+// hostkey：confirm 流程 —— 先有 pending，填入一致指纹 → 升级为 recorded。
+{
+  const fp = 'SHA256:confirmtest0123456789abcdef'
+  const records = new Map([['dsh-ssh/hostkey-alpha', {
+    kind: 'pending', payload: { fingerprint: fp, host: '10.0.0.1', port: 22 },
+  }]])
+  const creds = {
+    async readRecord(k) { return records.get(k) || null },
+    async modifyRecord(k, f) { records.set(k, f(records.get(k) || null)) },
+    async deleteRecord(k) { records.delete(k) },
+    async resolve() { return undefined },
+  }
+  const ctxH = makeCtx()
+  const wsH = { routes: new Map(), register(r) { this.routes.set(r.kind + ' ' + r.path, r); return () => {} } }
+  registerConnectionRoutes(ctxH, manager, wsH, { credentials: creds, getProfiles: () => testProfiles })
+  const route = wsH.routes.get('exact ' + CONN_ROUTE_HOSTKEY)
+
+  // show → pending
+  let res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha', action: 'show' }) }), res, owner)
+  let data = JSON.parse(res.body)
+  assert.equal(data.mode, 'pending')
+  assert.equal(data.pending, fp)
+
+  // confirm 缺指纹 → 400
+  res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha', action: 'confirm' }) }), res, owner)
+  assert.equal(res.statusCode, 400)
+
+  // confirm 错误指纹 → 400，未升级
+  res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha', action: 'confirm', fingerprint: 'SHA256:wrong' }) }), res, owner)
+  assert.equal(res.statusCode, 400)
+  assert.equal(records.get('dsh-ssh/hostkey-alpha').kind, 'pending')
+
+  // confirm 正确指纹 → 200，升级为 recorded
+  res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ alias: 'alpha', action: 'confirm', fingerprint: fp }) }), res, owner)
+  assert.equal(res.statusCode, 200)
+  data = JSON.parse(res.body)
+  assert.equal(data.mode, 'known')
+  assert.equal(data.recorded, fp)
+  assert.equal(data.pending, null)
+  assert.equal(records.get('dsh-ssh/hostkey-alpha').kind, 'grant')
 }
 
 // hostkey：非 owner → 403
