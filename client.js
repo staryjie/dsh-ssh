@@ -47,6 +47,9 @@
       var CONFIG_ID = 'dsh-ssh' // cordis.patch.yml 里的 insert.id
       var SLOT = 'plugins.bundle.config'
       var TAB_KIND = 'dsh-ssh-config'
+      var CONN_KEY = '@local/dsh-ssh/connections'
+      var CONN_TAB_KIND = 'dsh-ssh-connections'
+      var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -129,6 +132,22 @@
         backupNeedPreviewPw: '此备份含加密凭据，预览与导入都需要备份密码',
         backupFailed: '备份操作失败：%e',
         backupReloadHint: '配置已更新；新档案会在下次打开此页时显示。',
+        // 会话联动的连接面板
+        connTitle: '当前会话的连接',
+        connEmpty: '本会话还没有活跃连接。在会话里用 ssh_connect 连接服务器后，这里会实时显示。',
+        connNoSession: '未获取到会话身份，无法列出连接。',
+        connLoadFailed: '读取连接失败：%e',
+        connRenew: '续期',
+        connDisconnect: '断开',
+        connRenewed: '已续期',
+        connDisconnected: '已断开',
+        connFailed: '操作失败：%e',
+        connTTL: '时长',
+        connRemaining: '剩余 %t',
+        connExpires: '到期 %t',
+        connRefreshHint: '每 3 秒自动刷新',
+        connGuideDesc: '查看本会话已连接的主机，并续期或断开。',
+        connTabTitle: 'SSH 连接',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -210,6 +229,22 @@
         backupNeedPreviewPw: 'This backup contains encrypted credentials; preview and import need the backup password',
         backupFailed: 'Backup operation failed: %e',
         backupReloadHint: 'Config updated; new profiles appear the next time this page opens.',
+        // session-linked live connections panel
+        connTitle: 'Connections in this session',
+        connEmpty: 'No active connections in this session. Use ssh_connect in the session and they will appear here in real time.',
+        connNoSession: 'No session identity available; cannot list connections.',
+        connLoadFailed: 'Failed to load connections: %e',
+        connRenew: 'Renew',
+        connDisconnect: 'Disconnect',
+        connRenewed: 'Renewed',
+        connDisconnected: 'Disconnected',
+        connFailed: 'Action failed: %e',
+        connTTL: 'TTL',
+        connRemaining: '%t left',
+        connExpires: 'expires %t',
+        connRefreshHint: 'Auto-refresh every 3s',
+        connGuideDesc: 'See hosts connected in this session; renew or disconnect them.',
+        connTabTitle: 'SSH connections',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
@@ -239,6 +274,20 @@
       var BACKUP_EXPORT_PATH = '/dsh-ssh/backup/export'
       var BACKUP_PREVIEW_PATH = '/dsh-ssh/backup/preview'
       var BACKUP_IMPORT_PATH = '/dsh-ssh/backup/import'
+      var CONN_LIST_PATH = '/dsh-ssh/connections/list'
+      var CONN_RENEW_PATH = '/dsh-ssh/connections/renew'
+      var CONN_DISCONNECT_PATH = '/dsh-ssh/connections/disconnect'
+      function post(path, body, onOk, onErr) { return backupPost(path, body, onOk, onErr) }
+      function fmtMs(ms) {
+        var s = Math.max(0, Math.floor((ms || 0) / 1000))
+        var d = Math.floor(s / 86400); s -= d * 86400
+        var h = Math.floor(s / 3600); s -= h * 3600
+        var m = Math.floor(s / 60); s -= m * 60
+        if (d) return d + 'd ' + h + 'h'
+        if (h) return h + 'h ' + m + 'm'
+        if (m) return m + 'm ' + s + 's'
+        return s + 's'
+      }
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
         fetch(path, {
@@ -885,6 +934,96 @@
         )
       }
 
+      // 会话联动的连接面板：body 通过 inject(sessionId) 拿到当前会话 id，
+      // 定时轮询本会话的连接列表，提供续期与断开。t 由 locale 注入或回退 boundT。
+      function ConnectionsBody(p, boundT) {
+        var t = typeof p.t === 'function' ? p.t : boundT
+        var sessionId = p.sessionId
+        ensureCss()
+        var listState = useState([])
+        var rows = listState[0], setRows = listState[1]
+        var errState = useState(null)
+        var err = errState[0], setErr = errState[1]
+        var noteState = useState(null)
+        var note = noteState[0], setNote = noteState[1]
+        var ttlState = useState('1h')
+        var ttl = ttlState[0], setTtl = ttlState[1]
+        var busyState = useState('')
+        var busy = busyState[0], setBusy = busyState[1]
+
+        var load = function () {
+          if (!sessionId) { setErr(t('connNoSession')); return }
+          post(CONN_LIST_PATH, { sessionId: sessionId }, function (data) {
+            setRows((data && data.connections) || [])
+            setErr(null)
+          }, function (e) { setErr(fmt(t('connLoadFailed'), { e: e && e.message ? e.message : e })) })
+        }
+        useEffect(function () {
+          load()
+          var timer = setInterval(load, 3000)
+          return function () { clearInterval(timer) }
+        }, [sessionId])
+
+        var act = function (path, body, okText) {
+          setBusy(body.id || '')
+          setNote(null)
+          post(path, body, function (data) {
+            setBusy('')
+            setNote({ tone: 'ok', text: okText })
+            load()
+          }, function (e) {
+            setBusy('')
+            setNote({ tone: 'err', text: fmt(t('connFailed'), { e: e && e.message ? e.message : e }) })
+          })
+        }
+
+        return h('div', { className: 'dshssh-conns' },
+          h('div', { className: 'dshssh-row dshssh-head' },
+            h('h3', { className: 'dshssh-h' }, t('connTitle')),
+            h('span', { className: 'dshssh-hint' }, t('connRefreshHint')),
+          ),
+          ttlPresets(t, ttl, setTtl),
+          err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, err) : null,
+          note ? h('div', { className: 'dshssh-note', 'data-tone': note.tone }, note.text) : null,
+          !err && !rows.length ? h('p', { className: 'dshssh-hint' }, t('connEmpty')) : null,
+          rows.length ? h('div', { className: 'dshssh-hosts' }, rows.map(function (r) {
+            return h('div', { className: 'dshssh-host', key: r.id },
+              h('div', { className: 'dshssh-host-main' },
+                h('div', { className: 'dshssh-host-title' },
+                  h('span', null, r.alias || r.id),
+                  h('span', { className: 'dshssh-badge' }, fmt(t('connRemaining'), { t: fmtMs(r.remainingMs) })),
+                ),
+                h('div', { className: 'dshssh-host-meta' }, r.username + '@' + r.host + ':' + r.port + ' · ' + fmt(t('connExpires'), { t: new Date(r.expiresAt).toLocaleTimeString() })),
+              ),
+              h('div', { className: 'dshssh-row' },
+                h('button', {
+                  type: 'button', className: 'dshssh-btn',
+                  disabled: busy === r.id,
+                  onClick: function () { act(CONN_RENEW_PATH, { sessionId: sessionId, id: r.id, ttl: ttl }, t('connRenewed')) },
+                }, busy === r.id ? '…' : t('connRenew')),
+                h('button', {
+                  type: 'button', className: 'dshssh-btn',
+                  disabled: busy === r.id,
+                  onClick: function () { act(CONN_DISCONNECT_PATH, { sessionId: sessionId, id: r.id }, t('connDisconnected')) },
+                }, t('connDisconnect')),
+              ),
+            )
+          })) : null,
+        )
+      }
+
+      function ttlPresets(t, value, setValue) {
+        return h('div', { className: 'dshssh-row' },
+          h('span', { className: 'dshssh-lbl' }, t('connTTL')),
+          h('div', { className: 'dshssh-presets' }, TTL_PRESETS.map(function (v) {
+            return h('button', {
+              type: 'button', key: v, className: 'dshssh-chip', 'data-on': v === value ? '1' : '0',
+              onClick: function () { setValue(v) },
+            }, v)
+          })),
+        )
+      }
+
       function makeCard(boundT) {
         return function SshConfigCard(props) {
           var t = typeof props.t === 'function' ? props.t : boundT
@@ -949,13 +1088,44 @@
         }
 
         // 3) 右侧栏面板 body：复用同一张配置卡，按 key=插件 id 分发。
-        ctx.effect(function () { return registerCard('sidebar.right.pane.tab') }, 'dsh-ssh: sidebar.right.pane.tab')
+        ctx.effect(function () { return registerCard(SIDEBAR_TAB_SLOT) }, 'dsh-ssh: ' + SIDEBAR_TAB_SLOT)
 
-        // 4) 会话右上角按钮：点击打开右侧栏配置 tab。
+        // 3b) 会话联动的连接面板 tab：body 通过 inject(sessionId) 拿到当前会话 id。
+        //     连接按 agent.id == sessionId 归属，切换会话时 useEffect 依赖 sessionId 重新轮询。
+        if (ctx.sidebarRightTabs && typeof ctx.sidebarRightTabs.register === 'function') {
+          ctx.effect(function () {
+            return ctx.sidebarRightTabs.register({
+              id: CONN_KEY,
+              kind: CONN_TAB_KIND,
+              title: function () { return t('connTabTitle') },
+              guide: [{
+                id: CONN_KEY,
+                order: 25,
+                title: function () { return t('connTabTitle') },
+                description: function () { return t('connGuideDesc') },
+                icon: SshIcon,
+              }],
+            })
+          }, 'dsh-ssh: connections tab type')
+        }
+        function connInject(sessionId) {
+          var injected = { t: t }
+          if (sessionId) injected.sessionId = sessionId
+          return injected
+        }
+        function registerConnections() {
+          var options = { name: SIDEBAR_TAB_SLOT, key: CONN_KEY, locale: NS, inject: connInject }
+          var body = function (props) { return ConnectionsBody(props, t) }
+          var reg = function () { return ctx.slots.register(options, body) }
+          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(SIDEBAR_TAB_SLOT, reg) : reg()
+        }
+        ctx.effect(function () { return registerConnections() }, 'dsh-ssh: ' + CONN_KEY)
+
+        // 4) 会话右上角按钮：点击打开右侧栏连接面板（实时显示本会话连接）。
         function openPanel() {
           try {
             if (ctx.sidebarRight && typeof ctx.sidebarRight.openTab === 'function') {
-              ctx.sidebarRight.openTab(TAB_KIND)
+              ctx.sidebarRight.openTab(CONN_TAB_KIND)
             }
           } catch (e) {
             console.warn('[dsh-ssh] openTab failed', e)
@@ -965,8 +1135,8 @@
           return h('button', {
             type: 'button',
             className: 'dshssh-header-btn',
-            title: t('openPanel'),
-            'aria-label': t('openPanel'),
+            title: t('connTabTitle'),
+            'aria-label': t('connTabTitle'),
             onClick: openPanel,
           }, SshIcon(16), h('span', null, 'SSH'))
         }
