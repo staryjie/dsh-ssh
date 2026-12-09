@@ -1084,12 +1084,33 @@
         )
       }
 
-      function makeCard(boundT) {
+      function makeCard(boundT, settings) {
         return function SshConfigCard(props) {
           var t = typeof props.t === 'function' ? props.t : boundT
+
+          // Hooks 必须在组件顶层无条件调用。插件页 owner 会注入 form/useSettings，
+          // 右侧栏 owner 不会；这里始终自行订阅 settings，缺 form 时补一个响应式 form。
+          var snapPair = useState(function () {
+            return settings && typeof settings.getSnapshot === 'function' ? settings.getSnapshot() : null
+          })
+          var snap = snapPair[0], setSnap = snapPair[1]
+          useEffect(function () {
+            if (!settings || typeof settings.subscribe !== 'function') return
+            return settings.subscribe(function () { setSnap(settings.getSnapshot()) })
+          }, [settings])
+
+          var form = props.form
+          var useSettings = props.useSettings
+          if (!form && !useSettings && snap && settings && typeof settings.mutate === 'function') {
+            form = {
+              state: snap,
+              mutate: function (ops, rev) { return settings.mutate(ops, rev) },
+            }
+          }
+
           return props.view === 'summary'
-            ? h(Summary, { t: t, form: props.form, useSettings: props.useSettings })
-            : h(Page, { t: t, form: props.form, useSettings: props.useSettings, save: props.save, remote: props.remote, sessionId: props.sessionId })
+            ? h(Summary, { t: t, form: form, useSettings: useSettings })
+            : h(Page, { t: t, form: form, useSettings: useSettings, save: props.save, remote: props.remote, sessionId: props.sessionId })
         }
       }
 
@@ -1106,7 +1127,7 @@
           ? ctx.configForms.get(CONFIG_ID)
           : null
 
-        var Card = makeCard(t)
+        var Card = makeCard(t, settings)
 
         // 配置页和右侧栏共用同一套注入：settings hook(读) + save(写) + remote(凭据)。
         function cardInject(sessionId) {
@@ -1175,8 +1196,11 @@
           return injected
         }
         function registerConnections() {
-          var options = { name: SIDEBAR_TAB_SLOT, key: CONN_KEY, locale: NS, inject: connInject }
-          var body = function (props) { return ConnectionsBody(props, t) }
+          // 用户要的是主机档案列表 + 备份恢复 + 当前会话连接高亮，都在配置卡（Page）里。
+          // 连接面板按 key 分发到同一个 slot；这里让「SSH 连接」tab 直接渲染配置卡，
+          // 并用 cardInject 注入 sessionId，使 Page 的主机行能高亮并续期/断开。
+          var options = { name: SIDEBAR_TAB_SLOT, key: CONN_KEY, locale: NS, inject: cardInject }
+          var body = Card
           var reg = function () { return ctx.slots.register(options, body) }
           return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(SIDEBAR_TAB_SLOT, reg) : reg()
         }
