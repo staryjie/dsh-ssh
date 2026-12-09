@@ -148,6 +148,7 @@
         connRefreshHint: '每 3 秒自动刷新',
         connGuideDesc: '查看本会话已连接的主机，并续期或断开。',
         connTabTitle: 'SSH 连接',
+        connOnline: '已连接',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -245,6 +246,7 @@
         connRefreshHint: 'Auto-refresh every 3s',
         connGuideDesc: 'See hosts connected in this session; renew or disconnect them.',
         connTabTitle: 'SSH connections',
+        connOnline: 'Connected',
       }
 
       var TTL_PRESETS = ['30m', '1h', '6h', '1d']
@@ -403,6 +405,10 @@
         '.dshssh-host-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}',
         '.dshssh-badge{font-size:10px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l);color:var(--dsw-alias-label-secondary)}',
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
+        '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
+        '.dshssh-live{color:var(--dsw-alias-state-success-primary,#34c759);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
+        '.dshssh-renew{color:var(--dsw-alias-state-success-primary,#34c759)}',
+        '.dshssh-stop{color:var(--dsw-alias-state-error-primary,#ff453a)}',
         '.dshssh-btn{font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;white-space:nowrap}',
         '.dshssh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}',
         '.dshssh-btn:disabled{opacity:.5;cursor:default}',
@@ -598,6 +604,12 @@
         var editing = editingPair[0], setEditing = editingPair[1]
         var bkPair = useState({ password: '', text: '', busy: '', info: null, fileName: '' })
         var bk = bkPair[0], setBk = bkPair[1]
+        // 当前会话的连接列表：右侧栏配置 tab 会注入 sessionId；插件配置页没有会话，不高亮。
+        var sessionId = p.sessionId
+        var connState = useState([])
+        var conns = connState[0], setConns = connState[1]
+        var connBusyState = useState('')
+        var connBusy = connBusyState[0], setConnBusy = connBusyState[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -630,9 +642,36 @@
           }).catch(function () {})
         }
 
+        var loadConns = function () {
+          if (!sessionId) { setConns([]); return }
+          post(CONN_LIST_PATH, { sessionId: sessionId }, function (data) {
+            setConns((data && data.connections) || [])
+          }, function () { setConns([]) })
+        }
+        var connAct = function (c, renew) {
+          setConnBusy(c.id)
+          setMsg(null)
+          var body = renew
+            ? { sessionId: sessionId, id: c.id, ttl: draft.defaultTtl }
+            : { sessionId: sessionId, id: c.id }
+          post(renew ? CONN_RENEW_PATH : CONN_DISCONNECT_PATH, body, function () {
+            setConnBusy(''); setMsg({ tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
+          }, function (e) {
+            setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+        var connMap = {}
+        conns.forEach(function (c) { if (c.alias) connMap[c.alias] = c })
+
         // 宿主 revision 变化（外部保存 / 刷新）时同步草稿。
         useEffect(function () { setDraft(draftFrom(value)) }, [revision, status])
         useEffect(function () { refresh() }, [api, revision, editing && editing.fields.alias, draft.rows.length])
+        useEffect(function () {
+          if (!sessionId) return
+          loadConns()
+          var timer = setInterval(loadConns, 3000)
+          return function () { clearInterval(timer) }
+        }, [sessionId])
 
         var openAdd = function () {
           setEditing({
@@ -840,17 +879,27 @@
             draft.rows.length === 0
               ? h('p', { className: 'dshssh-hint' }, t('noProfiles'))
               : h('div', { className: 'dshssh-hosts' }, draft.rows.map(function (r, i) {
-                  return h('div', { className: 'dshssh-host', key: i },
+                  var live = sessionId ? connMap[r.alias] : null
+                  return h('div', { className: 'dshssh-host', key: i, 'data-online': live ? '1' : '0' },
                     h('div', { className: 'dshssh-host-main' },
                       h('div', { className: 'dshssh-host-title' },
                         h('span', null, r.alias),
                         h('span', { className: 'dshssh-badge' }, r.auth === 'privateKey' ? t('authKey') : t('authPassword')),
+                        live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmtMs(live.remainingMs)) : null,
                       ),
                       h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
                     ),
-                    writable ? h('div', { className: 'dshssh-row' },
-                      h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')),
-                      h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')),
+                    (writable || live) ? h('div', { className: 'dshssh-row' },
+                      live ? h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === live.id,
+                        onClick: function () { connAct(live, true) },
+                      }, connBusy === live.id ? '…' : t('connRenew')) : null,
+                      live ? h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-stop', disabled: connBusy === live.id,
+                        onClick: function () { connAct(live, false) },
+                      }, t('connDisconnect')) : null,
+                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
+                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')) : null,
                     ) : null,
                   )
                 })),
@@ -1040,7 +1089,7 @@
           var t = typeof props.t === 'function' ? props.t : boundT
           return props.view === 'summary'
             ? h(Summary, { t: t, form: props.form, useSettings: props.useSettings })
-            : h(Page, { t: t, form: props.form, useSettings: props.useSettings, save: props.save, remote: props.remote })
+            : h(Page, { t: t, form: props.form, useSettings: props.useSettings, save: props.save, remote: props.remote, sessionId: props.sessionId })
         }
       }
 
@@ -1060,8 +1109,9 @@
         var Card = makeCard(t)
 
         // 配置页和右侧栏共用同一套注入：settings hook(读) + save(写) + remote(凭据)。
-        function cardInject() {
+        function cardInject(sessionId) {
           var injected = ctx.remote ? { remote: ctx.remote } : {}
+          if (typeof sessionId === 'string' && sessionId) injected.sessionId = sessionId
           if (!settings) return injected
           injected.hooks = { settings: settings }
           injected.save = function (value, revision) {
