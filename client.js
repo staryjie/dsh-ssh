@@ -1039,8 +1039,8 @@
         return function SshConfigCard(props) {
           var t = typeof props.t === 'function' ? props.t : boundT
           return props.view === 'summary'
-            ? h(Summary, { t: t, useSettings: props.useSettings })
-            : h(Page, { t: t, useSettings: props.useSettings, save: props.save, remote: props.remote })
+            ? h(Summary, { t: t, form: props.form, useSettings: props.useSettings })
+            : h(Page, { t: t, form: props.form, useSettings: props.useSettings, save: props.save, remote: props.remote })
         }
       }
 
