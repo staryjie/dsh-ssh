@@ -1,5 +1,5 @@
 /**
- * @local/dsh-ssh 网页端配置卡：DSH「插件 / 扩展」页里本插件的设置界面。
+ * @staryjie/dsh-ssh 网页端配置卡：DSH「插件 / 扩展」页里本插件的设置界面。
  *
  * 走官方静态 bundle 的客户端契约（参照 @deepseek-ai/dsh-timeline）：
  *   window.__ModuleLoader__.load({ id, factory(require){...} })
@@ -19,7 +19,7 @@
   if (!Loader || typeof Loader.load !== 'function') return
 
   Loader.load({
-    id: '@local/dsh-ssh',
+    id: '@staryjie/dsh-ssh',
     factory: function (require) {
         var module = { exports: {} }
         var exports = module.exports
@@ -42,12 +42,12 @@
       var useEffect = React.useEffect
       var useCallback = React.useCallback
 
-      var NS = '@local/dsh-ssh'
-      var KEY = '@local/dsh-ssh'
+      var NS = '@staryjie/dsh-ssh'
+      var KEY = '@staryjie/dsh-ssh'
       var CONFIG_ID = 'dsh-ssh' // cordis.patch.yml 里的 insert.id
       var SLOT = 'plugins.bundle.config'
       var TAB_KIND = 'dsh-ssh-config'
-      var CONN_KEY = '@local/dsh-ssh/connections'
+      var CONN_KEY = '@staryjie/dsh-ssh/connections'
       var CONN_TAB_KIND = 'dsh-ssh-connections'
       var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
 

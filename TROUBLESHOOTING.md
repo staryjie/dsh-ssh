@@ -17,6 +17,11 @@
 
 **修复**：把凭据文件里所有 `dsh-ssh:profile:*` 改成 `dsh-ssh/profile-<slug>`（`slug` 小写、连字符分隔），然后正常重启。本插件的所有凭据写入都走 `lib/credentials.js:keyFor()`，正常路径不会写出非法键；只有手工编辑凭据文件才会踩到。
 
+**同类现象（kind 非法，`fd5b5a7` 已修复）**：报 `credentials-local: record "dsh-ssh/hostkey-xxx" ... has unknown kind "pending"`，同样 8 个插件 pending、桌面起不来。根因是旧版主机密钥逻辑把"待确认"写成 `kind: 'pending'`，而 DSH 凭据服务的 `parseRecord` 只接受 `api-key` / `grant`。
+
+- **应急**：编辑凭据文件（macOS 在 `~/Library/Application Support/dsh-desktop/harness/.credentials.yaml`，Windows 在 `%APPDATA%\dsh-desktop\harness\.credentials.yaml`），把 `dsh-ssh/hostkey-*` 记录里的 `kind: pending` 改成 `kind: grant`（或删掉整条 hostkey 记录），重启即可恢复。
+- **根本**：升级到含 `fd5b5a7` 的版本后，待确认状态改用合法的 `grant` kind + `payload.status: 'pending'` 表达，不会再写出非法 kind。插件`apply()` 在凭据服务之后加载，无法自愈已存在的坏记录——所以升级前必须先按上面应急改一次。
+
 ## 配置卡看不到 / 保存无效
 
 - **配置卡不显示**：Host 只为导出带 volatile 字段 Config schema 的插件注册 settings namespace。检查 `index.js` 的 `Config` 两个字段是否都带 `.volatile()`，以及 `cordis.patch.yml` 里 insert 的 `id: dsh-ssh` 是否与插件名一致。
