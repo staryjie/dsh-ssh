@@ -648,12 +648,17 @@
               }),
             ),
             e.err ? h('div', { className: 'dshssh-note', 'data-tone': 'err' }, e.err) : null,
+            e.testNote ? h('div', { className: 'dshssh-note', 'data-tone': e.testNote.tone }, e.testNote.text) : null,
           ),
           h('div', { className: 'dshssh-row' },
             h('button', {
               type: 'button', className: 'dshssh-btn', 'data-primary': '1',
               disabled: !p.writable, onClick: p.onSave,
             }, t('saveHost')),
+            h('button', {
+              type: 'button', className: 'dshssh-btn',
+              disabled: p.testBusy === (f.alias || '').trim(), onClick: p.onTest,
+            }, p.testBusy === (f.alias || '').trim() ? t('testing') : t('testConn')),
             h('button', { type: 'button', className: 'dshssh-btn', onClick: p.onCancel }, t('cancel')),
           ),
         ))
@@ -783,18 +788,33 @@
             setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
           })
         }
-        var testAct = function (r) {
-          setTestBusy(r.alias)
-          setMsg(null)
-          post(CONN_TEST_PATH, { alias: r.alias }, function (data) {
+        // 从弹窗当前表单取档案与凭据做连通性探测：临时值不落盘，编辑时留空的凭据字段沿用已保存值。
+        var testAct = function () {
+          if (!editing) return
+          var f = editing.fields
+          var alias = f.alias.trim(), host = f.host.trim(), username = f.username.trim()
+          var port = Number(f.port)
+          if (!alias || !host || !username || !Number.isInteger(port) || port < 1 || port > 65535) {
+            patchEditing(function (e) { e.err = t('invalid'); e.testNote = null })
+            return
+          }
+          var cred = {}
+          Object.keys(editing.cred).forEach(function (k) { if (editing.cred[k]) cred[k] = editing.cred[k] })
+          setTestBusy(alias)
+          patchEditing(function (e) { e.err = ''; e.testNote = null })
+          post(CONN_TEST_PATH, {
+            alias: alias,
+            profile: { host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() },
+            credential: cred,
+          }, function (data) {
             setTestBusy('')
-            if (data && data.ok) {
-              flashMsg(setMsg, { tone: 'ok', text: fmt(t('connOK'), { t: fmtMs(data.elapsedMs) }) })
-            } else {
-              setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (data && data.error) || 'unknown' }) })
-            }
+            var note = (data && data.ok)
+              ? { tone: 'ok', text: fmt(t('connOK'), { t: fmtMs(data.elapsedMs) }) }
+              : { tone: 'err', text: fmt(t('connFail'), { e: (data && data.error) || 'unknown' }) }
+            patchEditing(function (e) { if (e) e.testNote = note })
           }, function (e) {
-            setTestBusy(''); setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
+            setTestBusy('')
+            patchEditing(function (x) { if (x) x.testNote = { tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) } })
           })
         }
         var loadHostKeys = function () {
@@ -1111,10 +1131,6 @@
                       ) : null,
                     ),
                     (writable || live) ? h('div', { className: 'dshssh-row' },
-                      h('button', {
-                        type: 'button', className: 'dshssh-btn', disabled: testBusy === r.alias,
-                        onClick: function () { testAct(r) },
-                      }, testBusy === r.alias ? t('testing') : t('testConn')),
                       live ? h('button', {
                         type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === live.id,
                         onClick: function () { connAct(live, true) },
@@ -1202,7 +1218,7 @@
           editing ? h(HostDialog, {
             t: t, editing: editing, credInfo: credInfo, writable: writable,
             setField: setField, setCred: setCred,
-            onSave: commitHost,
+            onSave: commitHost, onTest: testAct, testBusy: testBusy,
             onCancel: function () { setEditing(null); setMsg(null) },
             onClearCred: clearCred,
           }) : null,

@@ -185,6 +185,67 @@ const owner = { principal: { kind: 'owner' } }
   assert.equal(data.elapsedMs, 42)
 }
 
+// test：临时档案（未保存）+ 临时凭据 —— 用弹窗字段探测，不要求档案已存在。
+// 捕获 manager 收到的 profile/credential，验证字段来源与不落盘。
+{
+  let seen = null
+  const capManager = {
+    ...manager,
+    async testConnection(args) { seen = args; return { ok: true, host: args.profile.host, port: args.profile.port, elapsedMs: 7 } },
+  }
+  // 已保存凭据：密码 oldpass；临时凭据传入 newpass 应覆盖。
+  const savedCred = { kind: 'grant', payload: { password: 'oldpass' } }
+  const stored = new Map([['dsh-ssh/profile-draft', savedCred]])
+  const creds = {
+    async readRecord(k) { return stored.get(k) || null },
+    async modifyRecord(k, f) { stored.set(k, f(stored.get(k) || null)) },
+    async deleteRecord(k) { stored.delete(k) },
+    async resolve() { return undefined },
+  }
+  const ctxT = makeCtx()
+  const wsT = { routes: new Map(), register(r) { this.routes.set(r.kind + ' ' + r.path, r); return () => {} } }
+  registerConnectionRoutes(ctxT, capManager, wsT, { credentials: creds, getProfiles: () => ({}) })
+  const route = wsT.routes.get('exact ' + CONN_ROUTE_TEST)
+
+  // 临时档案 + 临时密码：profile 用弹窗字段，password 用临时值覆盖已保存。
+  let res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({
+    alias: 'draft',
+    profile: { host: '192.0.2.9', port: 2222, username: 'alice', auth: 'password', hostKey: 'SHA256:abc' },
+    credential: { password: 'newpass' },
+  }) }), res, owner)
+  assert.equal(res.statusCode, 200)
+  assert.equal(JSON.parse(res.body).ok, true)
+  assert.equal(seen.profile.host, '192.0.2.9')
+  assert.equal(seen.profile.port, 2222)
+  assert.equal(seen.profile.username, 'alice')
+  assert.equal(seen.profile.alias, 'draft')
+  assert.equal(seen.credential.password, 'newpass', '临时凭据覆盖已保存')
+  // 凭据未落盘：store 仍是 oldpass。
+  assert.equal(stored.get('dsh-ssh/profile-draft').payload.password, 'oldpass', '临时凭据不写回')
+
+  // 临时档案凭据留空：沿用已保存 password（编辑场景）。
+  res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({
+    alias: 'draft',
+    profile: { host: '192.0.2.9', port: 2222, username: 'alice', auth: 'password' },
+    credential: {},
+  }) }), res, owner)
+  assert.equal(res.statusCode, 200)
+  assert.equal(seen.credential.password, 'oldpass', '留空沿用已保存凭据')
+}
+
+// test：临时档案字段不全 → 400
+{
+  const route = webServer.routes.get('exact ' + CONN_ROUTE_TEST)
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({
+    alias: 'draft', profile: { host: '', port: 22, username: 'alice', auth: 'password' },
+  }) }), res, owner)
+  assert.equal(res.statusCode, 400)
+  assert.ok(JSON.parse(res.body).message.includes('档案信息不完整'))
+}
+
 // test：未知档案 → 400
 {
   const route = webServer.routes.get('exact ' + CONN_ROUTE_TEST)
