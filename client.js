@@ -62,9 +62,14 @@
         defaultTtlHint: '新连接的存活时间，只能从下方选项选择，默认 1 小时；连接后也可用 ssh_renew 单独续期。',
         presets: '快捷选择',
         profiles: '主机档案',
-        profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。点「添加主机」新建，点「编辑」修改档案和凭据。',
+        profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。下方只显示当前会话已连接的主机；点「主机列表」查看和管理全部档案。',
         noProfiles: '还没有主机档案，点「添加主机」新建一台。',
         addProfile: '添加主机',
+        hostListBtn: '主机列表',
+        hostListTitle: '主机档案列表',
+        hostListHint: '在这里编辑、删除主机档案，管理登录凭据与主机指纹。已连接的主机可在此续期或断开。',
+        noLiveHere: '本会话暂无已连接主机。点「主机列表」可查看和管理全部档案。',
+        close: '关闭',
         edit: '编辑',
         remove: '删除',
         fieldAlias: '名称（别名）',
@@ -104,6 +109,8 @@
         invalid: '请检查：名称 / 地址 / 用户名不能为空，端口需在 1–65535 之间，名称不能重复。',
         dupAlias: '名称「%a」已存在，请换一个。',
         confirmDelete: '确认删除主机档案「%a」？',
+        confirmDeleteWarn: '删除后该档案的凭据与主机指纹不会自动清除，需要时可单独清理。',
+        confirmDeleteAction: '删除档案',
         credSection: '登录凭据',
         credHint: '凭据只存进 DSH 凭据服务，不写进配置、也不回显明文。留空表示不改动已保存的凭据。',
         credPassword: '密码',
@@ -180,9 +187,14 @@
         defaultTtlHint: 'Lifetime of a new connection: choose one of the presets below, default 1 hour. Use ssh_renew to extend a live connection.',
         presets: 'Presets',
         profiles: 'Hosts',
-        profilesHint: 'The Agent connects by alias. Click "Add host" to create one, "Edit" to change its profile and credentials.',
+        profilesHint: 'The Agent connects by alias. The list below shows only hosts connected in this session. Click "Host list" to view and manage all profiles.',
         noProfiles: 'No hosts yet. Click "Add host" to create one.',
         addProfile: 'Add host',
+        hostListBtn: 'Host list',
+        hostListTitle: 'Host profiles',
+        hostListHint: 'Edit or remove profiles here, and manage credentials and host fingerprints. Live connections can be renewed or disconnected here.',
+        noLiveHere: 'No active connections in this session. Click "Host list" to view and manage all profiles.',
+        close: 'Close',
         edit: 'Edit',
         remove: 'Remove',
         fieldAlias: 'Name (alias)',
@@ -222,6 +234,8 @@
         invalid: 'Check: name / host / username must not be empty, port must be 1–65535, and aliases must be unique.',
         dupAlias: 'Name "%a" already exists. Choose another.',
         confirmDelete: 'Delete host "%a"?',
+        confirmDeleteWarn: 'Credentials and host fingerprints for this host are not removed automatically; clear them separately if needed.',
+        confirmDeleteAction: 'Delete host',
         credSection: 'Credentials',
         credHint: 'Credentials go only to the DSH credential service — never into config, never echoed back. Leave blank to keep the saved value.',
         credPassword: 'Password',
@@ -723,6 +737,8 @@
         var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
         var editingPair = useState(null)
         var editing = editingPair[0], setEditing = editingPair[1]
+        var listPair = useState(false)
+        var listOpen = listPair[0], setListOpen = listPair[1]
         var bkPair = useState({ password: '', text: '', busy: '', info: null, fileName: '' })
         var bk = bkPair[0], setBk = bkPair[1]
         // 当前会话的连接列表：右侧栏配置 tab 会注入 sessionId；插件配置页没有会话，不高亮。
@@ -738,6 +754,10 @@
         // 待确认主机的「填指纹确认」弹窗：{ alias, pending, value, busy }
         var hkConfirmPair = useState(null)
         var hkConfirm = hkConfirmPair[0], setHkConfirm = hkConfirmPair[1]
+        // 删除档案的应用内二次确认：window.confirm 在 DSH WebView 常被拦截/禁用，
+        // 不能依赖它（旧实现 catch 后直接删除，等于没有确认）。
+        var delPair = useState(null)
+        var delTarget = delPair[0], setDelTarget = delPair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -847,6 +867,7 @@
           })
         }
         var openHkConfirm = function (r) {
+          setListOpen(false)
           var info = hostKeyInfo[r.alias] || {}
           setHkConfirm({ alias: r.alias, pending: info.pending || info.recorded || '', value: '', busy: '' })
         }
@@ -891,6 +912,7 @@
         }, [sessionId])
 
         var openAdd = function () {
+          setListOpen(false)
           setEditing({
             index: -1,
             fields: { alias: '', host: '', port: '22', username: '', auth: 'password', hostKey: '' },
@@ -898,6 +920,7 @@
           })
         }
         var openEdit = function (i) {
+          setListOpen(false)
           var r = draft.rows[i]
           setEditing({
             index: i,
@@ -984,12 +1007,14 @@
           })
         }
         var removeHost = function (i) {
-          var alias = draft.rows[i].alias
-          try {
-            if (typeof window !== 'undefined' && window.confirm && !window.confirm(fmt(t('confirmDelete'), { a: alias }))) return
-          } catch (_) { /* confirm 不可用时直接删除 */ }
+          setDelTarget({ index: i, alias: draft.rows[i] && draft.rows[i].alias })
+        }
+        var confirmRemove = function () {
+          if (!delTarget) return
+          var i = delTarget.index
           var rows = draft.rows.filter(function (_, n) { return n !== i })
           var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
         var clearCred = function (ref) {
@@ -1101,55 +1126,36 @@
                 h('div', { className: 'dshssh-h' }, t('profiles')),
                 h('p', { className: 'dshssh-hint' }, t('profilesHint')),
               ),
-              writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: openAdd }, t('addProfile')) : null,
+              h('div', { className: 'dshssh-row' },
+                writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: openAdd }, t('addProfile')) : null,
+                h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setListOpen(true) } }, t('hostListBtn')),
+              ),
             ),
-            draft.rows.length === 0
-              ? h('p', { className: 'dshssh-hint' }, t('noProfiles'))
-              : h('div', { className: 'dshssh-hosts' }, draft.rows.map(function (r, i) {
-                  var live = sessionId ? connMap[r.alias] : null
-                  return h('div', { className: 'dshssh-host', key: i, 'data-online': live ? '1' : '0' },
-                    h('div', { className: 'dshssh-host-main' },
-                      h('div', { className: 'dshssh-host-title' },
-                        h('span', null, r.alias),
-                        h('span', { className: 'dshssh-badge' }, r.auth === 'privateKey' ? t('authKey') : t('authPassword')),
-                        live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmt(t('connLease'), { t: fmtMs(live.remainingMs) })) : null,
+            !sessionId
+              ? h('p', { className: 'dshssh-hint' }, t('connNoSession'))
+              : conns.length === 0
+                ? h('p', { className: 'dshssh-hint' }, t('noLiveHere'))
+                : h('div', { className: 'dshssh-hosts' }, conns.map(function (c) {
+                    return h('div', { className: 'dshssh-host', key: c.id },
+                      h('div', { className: 'dshssh-host-main' },
+                        h('div', { className: 'dshssh-host-title' },
+                          h('span', null, c.alias || c.id),
+                          h('span', { className: 'dshssh-badge dshssh-live' }, fmt(t('connLease'), { t: fmtMs(c.remainingMs) })),
+                        ),
+                        h('div', { className: 'dshssh-host-meta' }, (c.username || '') + '@' + c.host + ':' + c.port),
                       ),
-                      h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
-                      hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
-                        h('span', {
-                          className: 'dshssh-badge' + (hostKeyInfo[r.alias].mode === 'pending' ? ' dshssh-pending' : ''),
-                        },
-                          hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
-                            : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown')
-                              : hostKeyInfo[r.alias].mode === 'pending' ? t('hostKeyPending') : t('hostKeyNone')),
-                        (hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
-                          ? h('code', {
-                              className: 'dshssh-fp',
-                              title: hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded,
-                            }, hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
-                          : null,
-                      ) : null,
-                    ),
-                    (writable || live) ? h('div', { className: 'dshssh-row' },
-                      live ? h('button', {
-                        type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === live.id,
-                        onClick: function () { connAct(live, true) },
-                      }, connBusy === live.id ? '…' : t('connRenew')) : null,
-                      live ? h('button', {
-                        type: 'button', className: 'dshssh-btn dshssh-stop', disabled: connBusy === live.id,
-                        onClick: function () { connAct(live, false) },
-                      }, t('connDisconnect')) : null,
-                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
-                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].mode === 'pending')
-                        ? h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: function () { openHkConfirm(r) } }, t('hostKeyConfirm'))
-                        : null,
-                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].recorded)
-                        ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { hostKeyClearAct(r) } }, t('hostKeyClear'))
-                        : null,
-                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')) : null,
-                    ) : null,
-                  )
-                })),
+                      h('div', { className: 'dshssh-row' },
+                        h('button', {
+                          type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === c.id,
+                          onClick: function () { connAct(c, true) },
+                        }, connBusy === c.id ? '…' : t('connRenew')),
+                        h('button', {
+                          type: 'button', className: 'dshssh-btn dshssh-stop', disabled: connBusy === c.id,
+                          onClick: function () { connAct(c, false) },
+                        }, t('connDisconnect')),
+                      ),
+                    )
+                  })),
           ),
 
           h('div', { className: 'dshssh-card' },
@@ -1229,6 +1235,85 @@
             onSubmit: submitHkConfirm,
             onCancel: function () { setHkConfirm(null) },
           }) : null,
+
+          listOpen ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) { if (ev.target === ev.currentTarget) setListOpen(false) },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' },
+              h('span', null, t('hostListTitle') + ' · ' + draft.rows.length),
+            ),
+            h('p', { className: 'dshssh-hint' }, t('hostListHint')),
+            msg ? h('div', { className: 'dshssh-note', 'data-tone': msg.tone }, msg.text) : null,
+            draft.rows.length === 0
+              ? h('p', { className: 'dshssh-hint' }, t('noProfiles'))
+              : h('div', { className: 'dshssh-hosts' }, draft.rows.map(function (r, i) {
+                  var live = sessionId ? connMap[r.alias] : null
+                  return h('div', { className: 'dshssh-host', key: i, 'data-online': live ? '1' : '0' },
+                    h('div', { className: 'dshssh-host-main' },
+                      h('div', { className: 'dshssh-host-title' },
+                        h('span', null, r.alias),
+                        h('span', { className: 'dshssh-badge' }, r.auth === 'privateKey' ? t('authKey') : t('authPassword')),
+                        live ? h('span', { className: 'dshssh-badge dshssh-live' }, t('connOnline') + ' · ' + fmt(t('connLease'), { t: fmtMs(live.remainingMs) })) : null,
+                      ),
+                      h('div', { className: 'dshssh-host-meta' }, r.host + ':' + r.port + ' · ' + r.username),
+                      hostKeyInfo[r.alias] ? h('div', { className: 'dshssh-host-key' },
+                        h('span', {
+                          className: 'dshssh-badge' + (hostKeyInfo[r.alias].mode === 'pending' ? ' dshssh-pending' : ''),
+                        },
+                          hostKeyInfo[r.alias].mode === 'pinned' ? t('hostKeyPinned')
+                            : hostKeyInfo[r.alias].mode === 'known' ? t('hostKeyKnown')
+                              : hostKeyInfo[r.alias].mode === 'pending' ? t('hostKeyPending') : t('hostKeyNone')),
+                        (hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                          ? h('code', {
+                              className: 'dshssh-fp',
+                              title: hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded,
+                            }, hostKeyInfo[r.alias].pending || hostKeyInfo[r.alias].recorded)
+                          : null,
+                      ) : null,
+                    ),
+                    (writable || live) ? h('div', { className: 'dshssh-row' },
+                      live ? h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-renew', disabled: connBusy === live.id,
+                        onClick: function () { connAct(live, true) },
+                      }, connBusy === live.id ? '…' : t('connRenew')) : null,
+                      live ? h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-stop', disabled: connBusy === live.id,
+                        onClick: function () { connAct(live, false) },
+                      }, t('connDisconnect')) : null,
+                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { openEdit(i) } }, t('edit')) : null,
+                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].mode === 'pending')
+                        ? h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: function () { openHkConfirm(r) } }, t('hostKeyConfirm'))
+                        : null,
+                      (writable && hostKeyInfo[r.alias] && hostKeyInfo[r.alias].recorded)
+                        ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { hostKeyClearAct(r) } }, t('hostKeyClear'))
+                        : null,
+                      writable ? h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { removeHost(i) } }, t('remove')) : null,
+                    ) : null,
+                  )
+                })),
+            h('div', { className: 'dshssh-row' },
+              h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setListOpen(false) } }, t('close')),
+            ),
+          )) : null,
+
+          delTarget ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) { if (ev.target === ev.currentTarget) setDelTarget(null) },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' },
+              h('span', null, t('confirmDeleteAction')),
+            ),
+            h('p', { className: 'dshssh-hint' }, fmt(t('confirmDelete'), { a: delTarget.alias || '' })),
+            h('p', { className: 'dshssh-hint' }, t('confirmDeleteWarn')),
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn dshssh-stop',
+                onClick: confirmRemove,
+              }, t('confirmDeleteAction')),
+              h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setDelTarget(null) } }, t('cancel')),
+            ),
+          )) : null,
         )
       }
 
