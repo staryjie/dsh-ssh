@@ -44,16 +44,20 @@ const credential = { password: 'x' }
   assert.equal(mgr.list('s2').length, 1, 's2 的 alpha 不被 s1 的 alpha 取代')
 }
 
-// 3) 握手失败时旧连保留，不会两头落空。
+// 3) 同一 manager：新连握手失败时旧连保留，不会两头落空。
 {
-  const before = mgr.list('s1').find((e) => e.alias === 'alpha')
-  const failing = new ConnectionManager({ clientFactory: () => failingClient() })
+  let n = 0
+  const mixed = new ConnectionManager({
+    clientFactory: () => (n++ === 0 ? readyClient() : failingClient()),
+  })
+  const first = await mixed.connect({ profile: profile('gamma'), credential, agentId: 's4', ttl: '6h' })
   let errored = false
-  try { await failing.connect({ profile: profile('alpha'), credential, agentId: 's1', ttl: '6h' }) }
+  try { await mixed.connect({ profile: profile('gamma'), credential, agentId: 's4', ttl: '6h' }) }
   catch (e) { errored = true; assert.ok(e.message.includes('handshake failed')) }
-  assert.equal(errored, true)
-  assert.equal(failing.list('s1').length, 0)
-  assert.ok(mgr.list('s1').find((e) => e.id === before.id), '握手失败的取代不触碰旧连（这里是另一个 manager）')
+  assert.equal(errored, true, '新连握手失败应抛出')
+  const list = mixed.list('s4')
+  assert.equal(list.length, 1, '握手失败不得清掉旧连')
+  assert.equal(list[0].id, first.id, '保留的仍是原连接')
 }
 
 // 4) 满员时仍可重连某个档案：被取代的旧连不计入上限。
