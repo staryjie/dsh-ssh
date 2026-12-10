@@ -78,4 +78,24 @@ const credential = { password: 'x' }
   assert.equal(rejected, true)
 }
 
+// 5) 取代保护：旧连仍有活动 exec 流时拒绝重连，旧连和流都保留，新连被清理。
+{
+  const guarded = new ConnectionManager({ clientFactory: () => readyClient() })
+  const first = await guarded.connect({ profile: profile('delta'), credential, agentId: 's5', ttl: '1h' })
+  const liveStream = { destroy() { this.destroyed = true } }
+  first.streams.add(liveStream)
+  let errored = false
+  try { await guarded.connect({ profile: profile('delta'), credential, agentId: 's5', ttl: '1h' }) }
+  catch (e) {
+    errored = true
+    assert.ok(e.message.includes('正在执行'), '拒绝信息应说明原因')
+  }
+  assert.equal(errored, true, '旧连有活动任务时应拒绝重连')
+  const list = guarded.list('s5')
+  assert.equal(list.length, 1, '旧连应保留')
+  assert.equal(list[0].id, first.id, '保留的是原连接')
+  assert.equal(guarded.connections.get(first.id).streams.has(liveStream), true, '活动流未被销毁')
+  assert.equal(liveStream.destroyed, undefined, '活动流未被 destroy')
+}
+
 console.log('test-manager-replace: all assertions passed')

@@ -109,6 +109,8 @@
         invalid: '请检查：名称 / 地址 / 用户名不能为空，端口需在 1–65535 之间，名称不能重复。',
         dupAlias: '名称「%a」已存在，请换一个。',
         confirmDelete: '确认删除主机档案「%a」？',
+        confirmDeleteWarn: '删除后该档案的凭据与主机指纹不会自动清除，需要时可单独清理。',
+        confirmDeleteAction: '删除档案',
         credSection: '登录凭据',
         credHint: '凭据只存进 DSH 凭据服务，不写进配置、也不回显明文。留空表示不改动已保存的凭据。',
         credPassword: '密码',
@@ -232,6 +234,8 @@
         invalid: 'Check: name / host / username must not be empty, port must be 1–65535, and aliases must be unique.',
         dupAlias: 'Name "%a" already exists. Choose another.',
         confirmDelete: 'Delete host "%a"?',
+        confirmDeleteWarn: 'Credentials and host fingerprints for this host are not removed automatically; clear them separately if needed.',
+        confirmDeleteAction: 'Delete host',
         credSection: 'Credentials',
         credHint: 'Credentials go only to the DSH credential service — never into config, never echoed back. Leave blank to keep the saved value.',
         credPassword: 'Password',
@@ -750,6 +754,10 @@
         // 待确认主机的「填指纹确认」弹窗：{ alias, pending, value, busy }
         var hkConfirmPair = useState(null)
         var hkConfirm = hkConfirmPair[0], setHkConfirm = hkConfirmPair[1]
+        // 删除档案的应用内二次确认：window.confirm 在 DSH WebView 常被拦截/禁用，
+        // 不能依赖它（旧实现 catch 后直接删除，等于没有确认）。
+        var delPair = useState(null)
+        var delTarget = delPair[0], setDelTarget = delPair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -999,12 +1007,14 @@
           })
         }
         var removeHost = function (i) {
-          var alias = draft.rows[i].alias
-          try {
-            if (typeof window !== 'undefined' && window.confirm && !window.confirm(fmt(t('confirmDelete'), { a: alias }))) return
-          } catch (_) { /* confirm 不可用时直接删除 */ }
+          setDelTarget({ index: i, alias: draft.rows[i] && draft.rows[i].alias })
+        }
+        var confirmRemove = function () {
+          if (!delTarget) return
+          var i = delTarget.index
           var rows = draft.rows.filter(function (_, n) { return n !== i })
           var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
         var clearCred = function (ref) {
@@ -1284,6 +1294,24 @@
                 })),
             h('div', { className: 'dshssh-row' },
               h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setListOpen(false) } }, t('close')),
+            ),
+          )) : null,
+
+          delTarget ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) { if (ev.target === ev.currentTarget) setDelTarget(null) },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' },
+              h('span', null, t('confirmDeleteAction')),
+            ),
+            h('p', { className: 'dshssh-hint' }, fmt(t('confirmDelete'), { a: delTarget.alias || '' })),
+            h('p', { className: 'dshssh-hint' }, t('confirmDeleteWarn')),
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn dshssh-stop',
+                onClick: confirmRemove,
+              }, t('confirmDeleteAction')),
+              h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setDelTarget(null) } }, t('cancel')),
             ),
           )) : null,
         )
