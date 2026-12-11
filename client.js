@@ -6,7 +6,7 @@
  *   apply(ctx) 里 ctx.configForms.get(patch 的 insert.id) 拿配置表单句柄，
  *   注册 plugins.bundle.config slot 时用 inject 提供 hooks.settings 与 save，
  *   组件从 props 拿 useSettings(selector) 读、save(draft, revision) 写。
- *   - defaultTtl：默认连接时限（只能从 30m / 1h / 6h / 1d 选，默认 1h）
+ *   - defaultTtl：默认连接时限（只能从 10m / 30m / 1h / 3h / 6h / 12h / 18h / 24h 选，默认 1h）
  *   - profiles：服务器档案（别名 → host / port / username / auth）
  * UI：主机档案用列表展示，顶部「添加主机」按钮打开弹窗填写；凭据经
  * ctx.remote.credentials 存进 DSH 凭据服务（ref 空间），不写入配置、不回显明文。
@@ -50,6 +50,12 @@
       var CONN_KEY = '@staryjie/dsh-ssh/connections'
       var CONN_TAB_KIND = 'dsh-ssh-connections'
       var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
+      var AUDIT_READ_PATH = '/dsh-ssh/audit/read'
+      var AUDIT_PAGE_SIZE = 50
+      var AUDIT_EVENTS = [
+        'connect', 'exec', 'exec-error', 'sftp-error',
+        'danger-prompt', 'danger-approved', 'danger-blocked',
+      ]
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -59,10 +65,36 @@
         panelGuideDesc: '管理服务器档案、默认时限与登录凭据。',
         openPanel: '打开 SSH 配置',
         defaultTtl: '默认连接时限',
-        defaultTtlHint: '新连接的存活时间，只能从下方选项选择，默认 1 小时；连接后也可用 ssh_renew 单独续期。',
         presets: '快捷选择',
         profiles: '主机档案',
         profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。下方只显示当前会话已连接的主机；点「主机列表」查看和管理全部档案。',
+        dangerTitle: '危险命令拦截',
+        dangerHint: 'Agent 执行远程命令时，若命中下列关键词（不区分大小写、子串匹配），会弹窗请你确认后才执行；留空表示不启用拦截。',
+        dangerLabel: '关键词（每行一个）',
+        dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
+        dangerInvalid: '关键词最多 100 条，每条最多 200 字符。',
+        dangerSummary: '已配置 %n 条关键词',
+        dangerManage: '管理关键词',
+        dangerAdd: '添加',
+        dangerNewPlaceholder: '输入关键词，如 rm -rf',
+        dangerEmpty: '还没有关键词，留空表示不启用拦截。',
+        dangerDup: '关键词「%a」已存在（不区分大小写）。',
+        dangerTooMany: '关键词最多 100 条。',
+        dangerTooLong: '关键词最多 200 字符。',
+        auditTitle: '审计日志',
+        auditHint: '本机会话与命令操作记录（含危险命令拦截），存在 ~/.dsh-ssh/audit.jsonl。',
+        auditManage: '查看日志',
+        auditLoading: '读取中…',
+        auditEmpty: '暂无审计记录。',
+        auditFilterAll: '全部事件',
+        auditReload: '刷新',
+        auditAliasAll: '全部档案',
+        auditAgentPlaceholder: '会话 ID（完整）',
+        auditFilterApply: '筛选',
+        auditPrev: '上一页',
+        auditNext: '下一页',
+        auditPage: '第 %n 页',
+        auditNoDetail: '—',
         noProfiles: '还没有主机档案，点「添加主机」新建一台。',
         addProfile: '添加主机',
         hostListBtn: '主机列表',
@@ -184,10 +216,36 @@
         panelGuideDesc: 'Manage host profiles, default TTL and login credentials.',
         openPanel: 'Open SSH setup',
         defaultTtl: 'Default connection TTL',
-        defaultTtlHint: 'Lifetime of a new connection: choose one of the presets below, default 1 hour. Use ssh_renew to extend a live connection.',
         presets: 'Presets',
         profiles: 'Hosts',
         profilesHint: 'The Agent connects by alias. The list below shows only hosts connected in this session. Click "Host list" to view and manage all profiles.',
+        dangerTitle: 'Dangerous command guard',
+        dangerHint: 'When the Agent runs a remote command containing any keyword below (case-insensitive substring match), it must ask you to confirm before execution. Leave empty to disable.',
+        dangerLabel: 'Keywords (one per line)',
+        dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
+        dangerInvalid: 'At most 100 keywords, 200 characters each.',
+        dangerSummary: '%n keywords configured',
+        dangerManage: 'Manage keywords',
+        dangerAdd: 'Add',
+        dangerNewPlaceholder: 'Keyword, e.g. rm -rf',
+        dangerEmpty: 'No keywords yet. Leave empty to disable the guard.',
+        dangerDup: 'Keyword "%a" already exists (case-insensitive).',
+        dangerTooMany: 'At most 100 keywords.',
+        dangerTooLong: 'At most 200 characters per keyword.',
+        auditTitle: 'Audit log',
+        auditHint: 'Local session and command records (including danger interceptions) at ~/.dsh-ssh/audit.jsonl.',
+        auditManage: 'View log',
+        auditLoading: 'Loading…',
+        auditEmpty: 'No audit records yet.',
+        auditFilterAll: 'All events',
+        auditReload: 'Refresh',
+        auditAliasAll: 'All hosts',
+        auditAgentPlaceholder: 'Session ID (full)',
+        auditFilterApply: 'Filter',
+        auditPrev: 'Prev',
+        auditNext: 'Next',
+        auditPage: 'Page %n',
+        auditNoDetail: '—',
         noProfiles: 'No hosts yet. Click "Add host" to create one.',
         addProfile: 'Add host',
         hostListBtn: 'Host list',
@@ -303,7 +361,7 @@
         connFail: 'Connection failed: %e',
       }
 
-      var TTL_PRESETS = ['30m', '1h', '6h', '1d']
+      var TTL_PRESETS = ['10m', '30m', '1h', '3h', '6h', '12h', '18h', '24h']
       // 与 Host 侧 lib/manager.js 的 parseTtl 口径一致：合法写法都要保留，
       // 不能因为界面只提供预设 chip 就把备份/YAML 里的自定义值静默改成 1h。
       function isValidTtl(text) {
@@ -412,16 +470,35 @@
           }
         })
       }
+      // 危险关键词规范化：与 Host 侧 lib/keywords.js 同规则——NFKC + 去零宽 +
+      // 连续空白折叠 + 首尾去空格 + 小写。防止手机键盘的不间断/全角空格绕过判重。
+      function normalizeKeyword(v) {
+        return String(v == null ? '' : v)
+          .normalize('NFKC')
+          .replace(/[\u200B-\u200D\uFEFF\u2060]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase()
+      }
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
+        var kw = value && Array.isArray(value.dangerousKeywords) ? value.dangerousKeywords : []
+        var seenKw = Object.create(null)
+        var normalizedKw = []
+        kw.forEach(function (k) {
+          var nk = normalizeKeyword(k)
+          if (nk && !seenKw[nk]) { seenKw[nk] = 1; normalizedKw.push(nk) }
+        })
         return {
           // 合法写法（含备份/YAML 导入的自定义值）一律保留；只有真正非法的才回退 1h。
           defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
+          dangerousKeywords: normalizedKw,
         }
       }
       function equalDraft(a, b) {
         if (!a || !b || a.defaultTtl !== b.defaultTtl) return false
+        if ((a.dangerousKeywords || []).join('\n') !== (b.dangerousKeywords || []).join('\n')) return false
         if (a.rows.length !== b.rows.length) return false
         for (var i = 0; i < a.rows.length; i++) {
           var x = a.rows[i], y = b.rows[i]
@@ -432,6 +509,9 @@
         return true
       }
       function validDraft(d) {
+        var kw = d.dangerousKeywords || []
+        if (kw.length > 100) return false
+        for (var k = 0; k < kw.length; k++) if (typeof kw[k] !== 'string' || kw[k].length > 200) return false
         var seen = Object.create(null)
         for (var i = 0; i < d.rows.length; i++) {
           var r = d.rows[i]
@@ -462,6 +542,7 @@
         return [
           { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
+          { op: 'set', path: ['dangerousKeywords'], value: (d.dangerousKeywords || []).slice() },
         ]
       }
 
@@ -758,6 +839,30 @@
         // 不能依赖它（旧实现 catch 后直接删除，等于没有确认）。
         var delPair = useState(null)
         var delTarget = delPair[0], setDelTarget = delPair[1]
+        // 危险关键词管理弹窗：列表式增删改查，配置结构仍是 dangerousKeywords 数组。
+        var kwOpenPair = useState(false)
+        var kwOpen = kwOpenPair[0], setKwOpen = kwOpenPair[1]
+        var kwEditPair = useState(null) // { index, value }：行内编辑中的那条
+        var kwEdit = kwEditPair[0], setKwEdit = kwEditPair[1]
+        var kwNewPair = useState('')
+        var kwNew = kwNewPair[0], setKwNew = kwNewPair[1]
+        // 审计日志弹窗：只读查询 Host 侧审计服务。
+        var auditOpenPair = useState(false)
+        var auditOpen = auditOpenPair[0], setAuditOpen = auditOpenPair[1]
+        var auditRowsPair = useState([])
+        var auditRows = auditRowsPair[0], setAuditRows = auditRowsPair[1]
+        var auditBusyPair = useState(false)
+        var auditBusy = auditBusyPair[0], setAuditBusy = auditBusyPair[1]
+        var auditFilterPair = useState('')
+        var auditFilter = auditFilterPair[0], setAuditFilter = auditFilterPair[1]
+        var auditAliasPair = useState('')
+        var auditAlias = auditAliasPair[0], setAuditAlias = auditAliasPair[1]
+        var auditAgentPair = useState('')
+        var auditAgent = auditAgentPair[0], setAuditAgent = auditAgentPair[1]
+        var auditOffsetPair = useState(0)
+        var auditOffset = auditOffsetPair[0], setAuditOffset = auditOffsetPair[1]
+        var auditHasMorePair = useState(false)
+        var auditHasMore = auditHasMorePair[0], setAuditHasMore = auditHasMorePair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -991,7 +1096,7 @@
           if (editing.index >= 0) rows[editing.index] = newRow
           else rows.push(newRow)
           rows.sort(function (a, b) { return a.alias.localeCompare(b.alias) })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
 
           // 凭据即时写 ref 空间；留空不改动。
           var names = refNames(alias)
@@ -1013,9 +1118,84 @@
           if (!delTarget) return
           var i = delTarget.index
           var rows = draft.rows.filter(function (_, n) { return n !== i })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
           setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var kwList = function () { return (draft.dangerousKeywords || []).slice() }
+        var kwSave = function (list, onOk) {
+          applyDraft({
+            defaultTtl: draft.defaultTtl,
+            rows: draft.rows,
+            dangerousKeywords: list,
+          }, onOk || function () {})
+        }
+        var kwFail = function (key, params) {
+          setMsg({ tone: 'err', text: fmt(t(key), params || {}) })
+        }
+        var kwAdd = function () {
+          var v = normalizeKeyword(kwNew)
+          if (!v) return
+          var list = kwList()
+          if (list.length >= 100) return kwFail('dangerTooMany')
+          if (v.length > 200) return kwFail('dangerTooLong')
+          if (list.some(function (k) { return normalizeKeyword(k) === v })) {
+            return kwFail('dangerDup', { a: v })
+          }
+          list.push(v)
+          kwSave(list, function () { setKwNew(''); setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var kwCommitEdit = function () {
+          if (!kwEdit) return
+          var v = normalizeKeyword(kwEdit.value)
+          var list = kwList()
+          if (!v) {
+            list.splice(kwEdit.index, 1) // 编辑框清空＝删除这条
+          } else {
+            if (v.length > 200) return kwFail('dangerTooLong')
+            if (list.some(function (k, i) { return i !== kwEdit.index && normalizeKeyword(k) === v })) {
+              return kwFail('dangerDup', { a: v })
+            }
+            list[kwEdit.index] = v
+          }
+          kwSave(list, function () { setKwEdit(null); setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var kwRemove = function (i) {
+          var list = kwList()
+          list.splice(i, 1)
+          kwSave(list, function () { setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var auditLoad = function (overrides) {
+          var o = overrides || {}
+          var filter = o.event !== undefined ? o.event : auditFilter
+          var alias = o.alias !== undefined ? o.alias : auditAlias
+          var agent = o.agentId !== undefined ? o.agentId : auditAgent
+          var offset = o.offset !== undefined ? o.offset : auditOffset
+          setAuditBusy(true)
+          var body = { limit: AUDIT_PAGE_SIZE, offset: offset }
+          if (filter) body.event = filter
+          if (alias) body.alias = alias
+          if (agent) body.agentId = agent
+          post(AUDIT_READ_PATH, body, function (data) {
+            var entries = Array.isArray(data.entries) ? data.entries : []
+            setAuditRows(entries)
+            setAuditHasMore(entries.length === AUDIT_PAGE_SIZE)
+            setAuditBusy(false)
+          }, function (e) {
+            setAuditBusy(false)
+            setMsg({ tone: 'err', text: fmt(t('backupFailed'), { e: (e && e.message) || e }) })
+          })
+        }
+        var auditApply = function () {
+          setAuditOffset(0)
+          auditLoad({ offset: 0 })
+        }
+        var auditAliases = function () {
+          var out = []
+          var add = function (v) { if (v && out.indexOf(v) < 0) out.push(v) }
+          ;(draft.rows || []).forEach(function (r) { add(r.alias) })
+          auditRows.forEach(function (r) { add(r.alias) })
+          return out
         }
         var clearCred = function (ref) {
           if (!api || typeof api.unset !== 'function') return
@@ -1102,11 +1282,8 @@
             h('p', { className: 'dshssh-sub' }, t('subtitle')),
           ),
 
-          h('div', { className: 'dshssh-card' },
-            h('div', null,
-              h('div', { className: 'dshssh-h' }, t('defaultTtl')),
-              h('p', { className: 'dshssh-hint' }, t('defaultTtlHint')),
-            ),
+          h('div', { className: 'dshssh-card dshssh-row' },
+            h('div', { className: 'dshssh-h' }, t('defaultTtl')),
             h('div', { className: 'dshssh-presets' }, ttlOptions(draft.defaultTtl).map(function (v) {
               return h('button', {
                 type: 'button', key: v, className: 'dshssh-chip',
@@ -1114,7 +1291,7 @@
                 'data-on': draft.defaultTtl.trim().toLowerCase() === v ? '1' : '0',
                 onClick: function () {
                   if (!writable) return
-                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows } })
+                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows, dangerousKeywords: d.dangerousKeywords } })
                 },
               }, v)
             })),
@@ -1156,6 +1333,28 @@
                       ),
                     )
                   })),
+          ),
+
+          h('div', { className: 'dshssh-card dshssh-row' },
+            h('div', null,
+              h('div', { className: 'dshssh-h' }, t('dangerTitle')),
+              h('p', { className: 'dshssh-hint' }, fmt(t('dangerSummary'), { n: (draft.dangerousKeywords || []).length })),
+            ),
+            h('button', {
+              type: 'button', className: 'dshssh-btn', disabled: !writable,
+              onClick: function () { setKwOpen(true) },
+            }, t('dangerManage')),
+          ),
+
+          h('div', { className: 'dshssh-card dshssh-row' },
+            h('div', null,
+              h('div', { className: 'dshssh-h' }, t('auditTitle')),
+              h('p', { className: 'dshssh-hint' }, t('auditHint')),
+            ),
+            h('button', {
+              type: 'button', className: 'dshssh-btn', disabled: auditBusy,
+              onClick: function () { setAuditOpen(true); auditLoad() },
+            }, auditBusy ? t('auditLoading') : t('auditManage')),
           ),
 
           h('div', { className: 'dshssh-card' },
@@ -1235,6 +1434,149 @@
             onSubmit: submitHkConfirm,
             onCancel: function () { setHkConfirm(null) },
           }) : null,
+
+          kwOpen ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) {
+              if (ev.target === ev.currentTarget) { setKwOpen(false); setKwEdit(null) }
+            },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' },
+              h('span', null, t('dangerTitle') + ' · ' + (draft.dangerousKeywords || []).length),
+            ),
+            h('p', { className: 'dshssh-hint' }, t('dangerHint')),
+            msg ? h('div', { className: 'dshssh-note', 'data-tone': msg.tone }, msg.text) : null,
+            (draft.dangerousKeywords || []).length === 0
+              ? h('p', { className: 'dshssh-hint' }, t('dangerEmpty'))
+              : h('div', { className: 'dshssh-hosts' }, (draft.dangerousKeywords || []).map(function (k, i) {
+                  var editingThis = kwEdit && kwEdit.index === i
+                  return h('div', { className: 'dshssh-host', key: i },
+                    editingThis
+                      ? h('div', { className: 'dshssh-row' },
+                          h('input', {
+                            className: 'dshssh-in', value: kwEdit.value,
+                            placeholder: t('dangerNewPlaceholder'),
+                            onChange: function (ev) { setKwEdit({ index: i, value: ev.target.value }) },
+                            onKeyDown: function (ev) { if (ev.key === 'Enter') kwCommitEdit() },
+                          }),
+                          h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: kwCommitEdit }, t('save')),
+                          h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setKwEdit(null) } }, t('cancel')),
+                        )
+                      : h('div', { className: 'dshssh-host-main' },
+                          h('code', { className: 'dshssh-fp' }, k),
+                        ),
+                    writable ? h('div', { className: 'dshssh-row' },
+                      !editingThis ? h('button', {
+                        type: 'button', className: 'dshssh-btn',
+                        onClick: function () { setKwEdit({ index: i, value: k }) },
+                      }, t('edit')) : null,
+                      h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-stop',
+                        onClick: function () { kwRemove(i) },
+                      }, t('remove')),
+                    ) : null,
+                  )
+                })),
+            writable ? h('div', { className: 'dshssh-row' },
+              h('input', {
+                className: 'dshssh-in', value: kwNew,
+                placeholder: t('dangerNewPlaceholder'),
+                onChange: function (ev) { setKwNew(ev.target.value) },
+                onKeyDown: function (ev) { if (ev.key === 'Enter') kwAdd() },
+              }),
+              h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: kwAdd }, t('dangerAdd')),
+            ) : null,
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                onClick: function () { setKwOpen(false); setKwEdit(null) },
+              }, t('close')),
+            ),
+          )) : null,
+
+          auditOpen ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) { if (ev.target === ev.currentTarget) setAuditOpen(false) },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' }, h('span', null, t('auditTitle'))),
+            h('p', { className: 'dshssh-hint' }, t('auditHint')),
+            h('div', { className: 'dshssh-row' },
+              h('select', {
+                className: 'dshssh-in', value: auditFilter,
+                onChange: function (ev) {
+                  var v = ev.target.value
+                  setAuditFilter(v); setAuditOffset(0)
+                  auditLoad({ event: v, offset: 0 })
+                },
+              }, [''].concat(AUDIT_EVENTS).map(function (ev) {
+                return h('option', { key: ev, value: ev }, ev || t('auditFilterAll'))
+              })),
+              h('select', {
+                className: 'dshssh-in', value: auditAlias,
+                onChange: function (ev) {
+                  var v = ev.target.value
+                  setAuditAlias(v); setAuditOffset(0)
+                  auditLoad({ alias: v, offset: 0 })
+                },
+              }, [''].concat(auditAliases()).map(function (a) {
+                return h('option', { key: a, value: a }, a || t('auditAliasAll'))
+              })),
+              h('input', {
+                className: 'dshssh-in', value: auditAgent,
+                placeholder: t('auditAgentPlaceholder'),
+                onChange: function (ev) { setAuditAgent(ev.target.value) },
+                onKeyDown: function (ev) { if (ev.key === 'Enter') auditApply() },
+              }),
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: auditBusy,
+                onClick: auditApply,
+              }, auditBusy ? t('auditLoading') : t('auditFilterApply')),
+            ),
+            auditRows.length === 0
+              ? h('p', { className: 'dshssh-hint' }, t('auditEmpty'))
+              : h('div', { className: 'dshssh-hosts' }, auditRows.map(function (row, i) {
+                  var detail = row.command || row.error || row.reason || row.keyword || row.tool || ''
+                  return h('div', { className: 'dshssh-host', key: i },
+                    h('div', { className: 'dshssh-host-main' },
+                      h('div', { className: 'dshssh-host-title' },
+                        h('span', null, row.event || '?'),
+                        row.alias ? h('span', { className: 'dshssh-badge' }, row.alias) : null,
+                      ),
+                      h('div', { className: 'dshssh-host-meta' },
+                        String(row.ts || '').replace('T', ' ').replace(/\.\d+Z$/, '') +
+                        (row.agentId ? ' · ' + String(row.agentId).slice(0, 8) : '')
+                      ),
+                      detail ? h('code', { className: 'dshssh-fp' }, String(detail)) : null,
+                    ),
+                  )
+                })),
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                disabled: auditOffset === 0 || auditBusy,
+                onClick: function () {
+                  var next = Math.max(0, auditOffset - AUDIT_PAGE_SIZE)
+                  setAuditOffset(next); auditLoad({ offset: next })
+                },
+              }, t('auditPrev')),
+              h('span', { className: 'dshssh-badge' },
+                fmt(t('auditPage'), { n: Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1 })),
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                disabled: !auditHasMore || auditBusy,
+                onClick: function () {
+                  var next = auditOffset + AUDIT_PAGE_SIZE
+                  setAuditOffset(next); auditLoad({ offset: next })
+                },
+              }, t('auditNext')),
+            ),
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                onClick: function () { setAuditOpen(false) },
+              }, t('close')),
+            ),
+          )) : null,
 
           listOpen ? h('div', {
             className: 'dshssh-modal',
