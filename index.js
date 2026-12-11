@@ -11,6 +11,7 @@ import { registerConnectionRoutes } from './lib/connection-routes.js'
 import { registerAuditRoutes } from './lib/audit-routes.js'
 import { createRemoteAccessSection } from './lib/prompt.js'
 import { createAuditService } from './lib/audit.js'
+import { normalizeKeywordList } from './lib/keywords.js'
 
 export const inject = ['tools', 'credentials']
 
@@ -72,10 +73,7 @@ export function apply(ctx, config) {
     const raw = live(config?.defaultTtl, '1h')
     return typeof raw === 'string' && raw ? raw : '1h'
   }
-  const getDangerousKeywords = () => {
-    const raw = live(config?.dangerousKeywords, [])
-    return Array.isArray(raw) ? raw.filter((k) => typeof k === 'string' && k.trim()) : []
-  }
+  const getDangerousKeywords = () => normalizeKeywordList(live(config?.dangerousKeywords, []))
 
   const manager = new ConnectionManager({ defaultTtl: getDefaultTtl })
 

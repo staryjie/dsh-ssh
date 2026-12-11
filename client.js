@@ -470,14 +470,30 @@
           }
         })
       }
+      // 危险关键词规范化：与 Host 侧 lib/keywords.js 同规则——NFKC + 去零宽 +
+      // 连续空白折叠 + 首尾去空格 + 小写。防止手机键盘的不间断/全角空格绕过判重。
+      function normalizeKeyword(v) {
+        return String(v == null ? '' : v)
+          .normalize('NFKC')
+          .replace(/[\u200B-\u200D\uFEFF\u2060]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase()
+      }
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
         var kw = value && Array.isArray(value.dangerousKeywords) ? value.dangerousKeywords : []
+        var seenKw = Object.create(null)
+        var normalizedKw = []
+        kw.forEach(function (k) {
+          var nk = normalizeKeyword(k)
+          if (nk && !seenKw[nk]) { seenKw[nk] = 1; normalizedKw.push(nk) }
+        })
         return {
           // 合法写法（含备份/YAML 导入的自定义值）一律保留；只有真正非法的才回退 1h。
           defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
-          dangerousKeywords: kw.filter(function (k) { return typeof k === 'string' && k.trim() }).map(function (k) { return k.trim() }),
+          dangerousKeywords: normalizedKw,
         }
       }
       function equalDraft(a, b) {
@@ -1118,12 +1134,12 @@
           setMsg({ tone: 'err', text: fmt(t(key), params || {}) })
         }
         var kwAdd = function () {
-          var v = String(kwNew || '').trim()
+          var v = normalizeKeyword(kwNew)
           if (!v) return
           var list = kwList()
           if (list.length >= 100) return kwFail('dangerTooMany')
           if (v.length > 200) return kwFail('dangerTooLong')
-          if (list.some(function (k) { return k.toLowerCase() === v.toLowerCase() })) {
+          if (list.some(function (k) { return normalizeKeyword(k) === v })) {
             return kwFail('dangerDup', { a: v })
           }
           list.push(v)
@@ -1131,13 +1147,13 @@
         }
         var kwCommitEdit = function () {
           if (!kwEdit) return
-          var v = String(kwEdit.value || '').trim()
+          var v = normalizeKeyword(kwEdit.value)
           var list = kwList()
           if (!v) {
             list.splice(kwEdit.index, 1) // 编辑框清空＝删除这条
           } else {
             if (v.length > 200) return kwFail('dangerTooLong')
-            if (list.some(function (k, i) { return i !== kwEdit.index && k.toLowerCase() === v.toLowerCase() })) {
+            if (list.some(function (k, i) { return i !== kwEdit.index && normalizeKeyword(k) === v })) {
               return kwFail('dangerDup', { a: v })
             }
             list[kwEdit.index] = v
