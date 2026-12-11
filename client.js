@@ -59,7 +59,6 @@
         panelGuideDesc: '管理服务器档案、默认时限与登录凭据。',
         openPanel: '打开 SSH 配置',
         defaultTtl: '默认连接时限',
-        defaultTtlHint: '新连接的存活时间，只能从下方选项选择，默认 1 小时；连接后也可用 ssh_renew 单独续期。',
         presets: '快捷选择',
         profiles: '主机档案',
         profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。下方只显示当前会话已连接的主机；点「主机列表」查看和管理全部档案。',
@@ -189,7 +188,6 @@
         panelGuideDesc: 'Manage host profiles, default TTL and login credentials.',
         openPanel: 'Open SSH setup',
         defaultTtl: 'Default connection TTL',
-        defaultTtlHint: 'Lifetime of a new connection: choose one of the presets below, default 1 hour. Use ssh_renew to extend a live connection.',
         presets: 'Presets',
         profiles: 'Hosts',
         profilesHint: 'The Agent connects by alias. The list below shows only hosts connected in this session. Click "Host list" to view and manage all profiles.',
@@ -1119,11 +1117,8 @@
             h('p', { className: 'dshssh-sub' }, t('subtitle')),
           ),
 
-          h('div', { className: 'dshssh-card' },
-            h('div', null,
-              h('div', { className: 'dshssh-h' }, t('defaultTtl')),
-              h('p', { className: 'dshssh-hint' }, t('defaultTtlHint')),
-            ),
+          h('div', { className: 'dshssh-card dshssh-row' },
+            h('div', { className: 'dshssh-h' }, t('defaultTtl')),
             h('div', { className: 'dshssh-presets' }, ttlOptions(draft.defaultTtl).map(function (v) {
               return h('button', {
                 type: 'button', key: v, className: 'dshssh-chip',
