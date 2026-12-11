@@ -50,6 +50,11 @@
       var CONN_KEY = '@staryjie/dsh-ssh/connections'
       var CONN_TAB_KIND = 'dsh-ssh-connections'
       var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
+      var AUDIT_READ_PATH = '/dsh-ssh/audit/read'
+      var AUDIT_EVENTS = [
+        'connect', 'exec', 'exec-error', 'sftp-error',
+        'danger-prompt', 'danger-approved', 'danger-blocked',
+      ]
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -67,14 +72,22 @@
         dangerLabel: '关键词（每行一个）',
         dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
         dangerInvalid: '关键词最多 100 条，每条最多 200 字符。',
-        dangerSummary: '已配置 {n} 条关键词',
+        dangerSummary: '已配置 %n 条关键词',
         dangerManage: '管理关键词',
         dangerAdd: '添加',
         dangerNewPlaceholder: '输入关键词，如 rm -rf',
         dangerEmpty: '还没有关键词，留空表示不启用拦截。',
-        dangerDup: '关键词「{a}」已存在（不区分大小写）。',
+        dangerDup: '关键词「%a」已存在（不区分大小写）。',
         dangerTooMany: '关键词最多 100 条。',
         dangerTooLong: '关键词最多 200 字符。',
+        auditTitle: '审计日志',
+        auditHint: '本机会话与命令操作记录（含危险命令拦截），存在 ~/.dsh-ssh/audit.jsonl。',
+        auditManage: '查看日志',
+        auditLoading: '读取中…',
+        auditEmpty: '暂无审计记录。',
+        auditFilterAll: '全部事件',
+        auditReload: '刷新',
+        auditNoDetail: '—',
         noProfiles: '还没有主机档案，点「添加主机」新建一台。',
         addProfile: '添加主机',
         hostListBtn: '主机列表',
@@ -204,14 +217,22 @@
         dangerLabel: 'Keywords (one per line)',
         dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
         dangerInvalid: 'At most 100 keywords, 200 characters each.',
-        dangerSummary: '{n} keywords configured',
+        dangerSummary: '%n keywords configured',
         dangerManage: 'Manage keywords',
         dangerAdd: 'Add',
         dangerNewPlaceholder: 'Keyword, e.g. rm -rf',
         dangerEmpty: 'No keywords yet. Leave empty to disable the guard.',
-        dangerDup: 'Keyword "{a}" already exists (case-insensitive).',
+        dangerDup: 'Keyword "%a" already exists (case-insensitive).',
         dangerTooMany: 'At most 100 keywords.',
         dangerTooLong: 'At most 200 characters per keyword.',
+        auditTitle: 'Audit log',
+        auditHint: 'Local session and command records (including danger interceptions) at ~/.dsh-ssh/audit.jsonl.',
+        auditManage: 'View log',
+        auditLoading: 'Loading…',
+        auditEmpty: 'No audit records yet.',
+        auditFilterAll: 'All events',
+        auditReload: 'Refresh',
+        auditNoDetail: '—',
         noProfiles: 'No hosts yet. Click "Add host" to create one.',
         addProfile: 'Add host',
         hostListBtn: 'Host list',
@@ -796,6 +817,15 @@
         var kwEdit = kwEditPair[0], setKwEdit = kwEditPair[1]
         var kwNewPair = useState('')
         var kwNew = kwNewPair[0], setKwNew = kwNewPair[1]
+        // 审计日志弹窗：只读查询 Host 侧审计服务。
+        var auditOpenPair = useState(false)
+        var auditOpen = auditOpenPair[0], setAuditOpen = auditOpenPair[1]
+        var auditRowsPair = useState([])
+        var auditRows = auditRowsPair[0], setAuditRows = auditRowsPair[1]
+        var auditBusyPair = useState(false)
+        var auditBusy = auditBusyPair[0], setAuditBusy = auditBusyPair[1]
+        var auditFilterPair = useState('')
+        var auditFilter = auditFilterPair[0], setAuditFilter = auditFilterPair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -1098,6 +1128,18 @@
           list.splice(i, 1)
           kwSave(list, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
+        var auditLoad = function () {
+          setAuditBusy(true)
+          var body = { limit: 200 }
+          if (auditFilter) body.event = auditFilter
+          post(AUDIT_READ_PATH, body, function (data) {
+            setAuditRows(Array.isArray(data.entries) ? data.entries : [])
+            setAuditBusy(false)
+          }, function (e) {
+            setAuditBusy(false)
+            setMsg({ tone: 'err', text: fmt(t('backupFailed'), { e: (e && e.message) || e }) })
+          })
+        }
         var clearCred = function (ref) {
           if (!api || typeof api.unset !== 'function') return
           Promise.resolve(api.unset(ref)).then(function () {
@@ -1247,6 +1289,17 @@
             }, t('dangerManage')),
           ),
 
+          h('div', { className: 'dshssh-card dshssh-row' },
+            h('div', null,
+              h('div', { className: 'dshssh-h' }, t('auditTitle')),
+              h('p', { className: 'dshssh-hint' }, t('auditHint')),
+            ),
+            h('button', {
+              type: 'button', className: 'dshssh-btn', disabled: auditBusy,
+              onClick: function () { setAuditOpen(true); auditLoad() },
+            }, auditBusy ? t('auditLoading') : t('auditManage')),
+          ),
+
           h('div', { className: 'dshssh-card' },
             h('div', null,
               h('div', { className: 'dshssh-h' }, t('backupTitle')),
@@ -1380,6 +1433,50 @@
               h('button', {
                 type: 'button', className: 'dshssh-btn',
                 onClick: function () { setKwOpen(false); setKwEdit(null) },
+              }, t('close')),
+            ),
+          )) : null,
+
+          auditOpen ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) { if (ev.target === ev.currentTarget) setAuditOpen(false) },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' }, h('span', null, t('auditTitle'))),
+            h('p', { className: 'dshssh-hint' }, t('auditHint')),
+            h('div', { className: 'dshssh-row' },
+              h('select', {
+                className: 'dshssh-in', value: auditFilter,
+                onChange: function (ev) { setAuditFilter(ev.target.value) },
+              }, [''].concat(AUDIT_EVENTS).map(function (ev) {
+                return h('option', { key: ev, value: ev }, ev || t('auditFilterAll'))
+              })),
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: auditBusy,
+                onClick: auditLoad,
+              }, auditBusy ? t('auditLoading') : t('auditReload')),
+            ),
+            auditRows.length === 0
+              ? h('p', { className: 'dshssh-hint' }, t('auditEmpty'))
+              : h('div', { className: 'dshssh-hosts' }, auditRows.map(function (row, i) {
+                  var detail = row.command || row.error || row.reason || row.keyword || row.tool || ''
+                  return h('div', { className: 'dshssh-host', key: i },
+                    h('div', { className: 'dshssh-host-main' },
+                      h('div', { className: 'dshssh-host-title' },
+                        h('span', null, row.event || '?'),
+                        row.alias ? h('span', { className: 'dshssh-badge' }, row.alias) : null,
+                      ),
+                      h('div', { className: 'dshssh-host-meta' },
+                        String(row.ts || '').replace('T', ' ').replace(/\.\d+Z$/, '') +
+                        (row.agentId ? ' · ' + String(row.agentId).slice(0, 8) : '')
+                      ),
+                      detail ? h('code', { className: 'dshssh-fp' }, String(detail)) : null,
+                    ),
+                  )
+                })),
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                onClick: function () { setAuditOpen(false) },
               }, t('close')),
             ),
           )) : null,

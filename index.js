@@ -8,6 +8,7 @@ import { createTools } from './lib/tools.js'
 import { createBackupService } from './lib/backup-service.js'
 import { registerBackupRoutes } from './lib/backup-routes.js'
 import { registerConnectionRoutes } from './lib/connection-routes.js'
+import { registerAuditRoutes } from './lib/audit-routes.js'
 import { createRemoteAccessSection } from './lib/prompt.js'
 import { createAuditService } from './lib/audit.js'
 
@@ -124,6 +125,8 @@ export function apply(ctx, config) {
   registerBackupRoutes(ctx, backupService, webServer)
   // 右侧栏连接面板：同一 webServer 上注册连接列表/续期/断开路由。
   registerConnectionRoutes(ctx, manager, webServer, { credentials: ctx.credentials, getProfiles })
+  // 配置卡审计日志弹窗：只读查询本机审计记录。
+  registerAuditRoutes(ctx, audit, webServer)
 
   for (const tool of createTools({
     manager,
