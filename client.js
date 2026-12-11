@@ -51,6 +51,7 @@
       var CONN_TAB_KIND = 'dsh-ssh-connections'
       var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
       var AUDIT_READ_PATH = '/dsh-ssh/audit/read'
+      var AUDIT_PAGE_SIZE = 50
       var AUDIT_EVENTS = [
         'connect', 'exec', 'exec-error', 'sftp-error',
         'danger-prompt', 'danger-approved', 'danger-blocked',
@@ -87,6 +88,12 @@
         auditEmpty: '暂无审计记录。',
         auditFilterAll: '全部事件',
         auditReload: '刷新',
+        auditAliasAll: '全部档案',
+        auditAgentPlaceholder: '会话 ID（完整）',
+        auditFilterApply: '筛选',
+        auditPrev: '上一页',
+        auditNext: '下一页',
+        auditPage: '第 %n 页',
         auditNoDetail: '—',
         noProfiles: '还没有主机档案，点「添加主机」新建一台。',
         addProfile: '添加主机',
@@ -232,6 +239,12 @@
         auditEmpty: 'No audit records yet.',
         auditFilterAll: 'All events',
         auditReload: 'Refresh',
+        auditAliasAll: 'All hosts',
+        auditAgentPlaceholder: 'Session ID (full)',
+        auditFilterApply: 'Filter',
+        auditPrev: 'Prev',
+        auditNext: 'Next',
+        auditPage: 'Page %n',
         auditNoDetail: '—',
         noProfiles: 'No hosts yet. Click "Add host" to create one.',
         addProfile: 'Add host',
@@ -826,6 +839,14 @@
         var auditBusy = auditBusyPair[0], setAuditBusy = auditBusyPair[1]
         var auditFilterPair = useState('')
         var auditFilter = auditFilterPair[0], setAuditFilter = auditFilterPair[1]
+        var auditAliasPair = useState('')
+        var auditAlias = auditAliasPair[0], setAuditAlias = auditAliasPair[1]
+        var auditAgentPair = useState('')
+        var auditAgent = auditAgentPair[0], setAuditAgent = auditAgentPair[1]
+        var auditOffsetPair = useState(0)
+        var auditOffset = auditOffsetPair[0], setAuditOffset = auditOffsetPair[1]
+        var auditHasMorePair = useState(false)
+        var auditHasMore = auditHasMorePair[0], setAuditHasMore = auditHasMorePair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -1128,17 +1149,37 @@
           list.splice(i, 1)
           kwSave(list, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
-        var auditLoad = function () {
+        var auditLoad = function (overrides) {
+          var o = overrides || {}
+          var filter = o.event !== undefined ? o.event : auditFilter
+          var alias = o.alias !== undefined ? o.alias : auditAlias
+          var agent = o.agentId !== undefined ? o.agentId : auditAgent
+          var offset = o.offset !== undefined ? o.offset : auditOffset
           setAuditBusy(true)
-          var body = { limit: 200 }
-          if (auditFilter) body.event = auditFilter
+          var body = { limit: AUDIT_PAGE_SIZE, offset: offset }
+          if (filter) body.event = filter
+          if (alias) body.alias = alias
+          if (agent) body.agentId = agent
           post(AUDIT_READ_PATH, body, function (data) {
-            setAuditRows(Array.isArray(data.entries) ? data.entries : [])
+            var entries = Array.isArray(data.entries) ? data.entries : []
+            setAuditRows(entries)
+            setAuditHasMore(entries.length === AUDIT_PAGE_SIZE)
             setAuditBusy(false)
           }, function (e) {
             setAuditBusy(false)
             setMsg({ tone: 'err', text: fmt(t('backupFailed'), { e: (e && e.message) || e }) })
           })
+        }
+        var auditApply = function () {
+          setAuditOffset(0)
+          auditLoad({ offset: 0 })
+        }
+        var auditAliases = function () {
+          var out = []
+          var add = function (v) { if (v && out.indexOf(v) < 0) out.push(v) }
+          ;(draft.rows || []).forEach(function (r) { add(r.alias) })
+          auditRows.forEach(function (r) { add(r.alias) })
+          return out
         }
         var clearCred = function (ref) {
           if (!api || typeof api.unset !== 'function') return
@@ -1446,14 +1487,34 @@
             h('div', { className: 'dshssh-row' },
               h('select', {
                 className: 'dshssh-in', value: auditFilter,
-                onChange: function (ev) { setAuditFilter(ev.target.value) },
+                onChange: function (ev) {
+                  var v = ev.target.value
+                  setAuditFilter(v); setAuditOffset(0)
+                  auditLoad({ event: v, offset: 0 })
+                },
               }, [''].concat(AUDIT_EVENTS).map(function (ev) {
                 return h('option', { key: ev, value: ev }, ev || t('auditFilterAll'))
               })),
+              h('select', {
+                className: 'dshssh-in', value: auditAlias,
+                onChange: function (ev) {
+                  var v = ev.target.value
+                  setAuditAlias(v); setAuditOffset(0)
+                  auditLoad({ alias: v, offset: 0 })
+                },
+              }, [''].concat(auditAliases()).map(function (a) {
+                return h('option', { key: a, value: a }, a || t('auditAliasAll'))
+              })),
+              h('input', {
+                className: 'dshssh-in', value: auditAgent,
+                placeholder: t('auditAgentPlaceholder'),
+                onChange: function (ev) { setAuditAgent(ev.target.value) },
+                onKeyDown: function (ev) { if (ev.key === 'Enter') auditApply() },
+              }),
               h('button', {
                 type: 'button', className: 'dshssh-btn', disabled: auditBusy,
-                onClick: auditLoad,
-              }, auditBusy ? t('auditLoading') : t('auditReload')),
+                onClick: auditApply,
+              }, auditBusy ? t('auditLoading') : t('auditFilterApply')),
             ),
             auditRows.length === 0
               ? h('p', { className: 'dshssh-hint' }, t('auditEmpty'))
@@ -1473,6 +1534,26 @@
                     ),
                   )
                 })),
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                disabled: auditOffset === 0 || auditBusy,
+                onClick: function () {
+                  var next = Math.max(0, auditOffset - AUDIT_PAGE_SIZE)
+                  setAuditOffset(next); auditLoad({ offset: next })
+                },
+              }, t('auditPrev')),
+              h('span', { className: 'dshssh-badge' },
+                fmt(t('auditPage'), { n: Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1 })),
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                disabled: !auditHasMore || auditBusy,
+                onClick: function () {
+                  var next = auditOffset + AUDIT_PAGE_SIZE
+                  setAuditOffset(next); auditLoad({ offset: next })
+                },
+              }, t('auditNext')),
+            ),
             h('div', { className: 'dshssh-row' },
               h('button', {
                 type: 'button', className: 'dshssh-btn',

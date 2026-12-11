@@ -75,11 +75,11 @@ const owner = { principal: { kind: 'owner' } }
 {
   const res = mockResponse()
   await route.handler(mockRequest({
-    body: JSON.stringify({ agentId: 's1', alias: 'alpha', evil: 'x', limit: 'x' }),
+    body: JSON.stringify({ agentId: 's1', alias: 'alpha', evil: 'x', limit: 'x', offset: 20 }),
   }), res, owner)
   assert.equal(res.statusCode, 200)
   const q = captured[captured.length - 1]
-  assert.deepEqual(q, { agentId: 's1', alias: 'alpha' })
+  assert.deepEqual(q, { agentId: 's1', alias: 'alpha', offset: 20 })
   assert.equal(q.evil, undefined)
 }
 
