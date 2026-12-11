@@ -6,7 +6,7 @@
  *   apply(ctx) 里 ctx.configForms.get(patch 的 insert.id) 拿配置表单句柄，
  *   注册 plugins.bundle.config slot 时用 inject 提供 hooks.settings 与 save，
  *   组件从 props 拿 useSettings(selector) 读、save(draft, revision) 写。
- *   - defaultTtl：默认连接时限（只能从 30m / 1h / 6h / 1d 选，默认 1h）
+ *   - defaultTtl：默认连接时限（只能从 10m / 30m / 1h / 3h / 6h / 12h / 18h / 24h 选，默认 1h）
  *   - profiles：服务器档案（别名 → host / port / username / auth）
  * UI：主机档案用列表展示，顶部「添加主机」按钮打开弹窗填写；凭据经
  * ctx.remote.credentials 存进 DSH 凭据服务（ref 空间），不写入配置、不回显明文。
@@ -311,7 +311,7 @@
         connFail: 'Connection failed: %e',
       }
 
-      var TTL_PRESETS = ['30m', '1h', '6h', '1d']
+      var TTL_PRESETS = ['10m', '30m', '1h', '3h', '6h', '12h', '18h', '24h']
       // 与 Host 侧 lib/manager.js 的 parseTtl 口径一致：合法写法都要保留，
       // 不能因为界面只提供预设 chip 就把备份/YAML 里的自定义值静默改成 1h。
       function isValidTtl(text) {
