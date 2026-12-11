@@ -67,6 +67,14 @@
         dangerLabel: '关键词（每行一个）',
         dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
         dangerInvalid: '关键词最多 100 条，每条最多 200 字符。',
+        dangerSummary: '已配置 {n} 条关键词',
+        dangerManage: '管理关键词',
+        dangerAdd: '添加',
+        dangerNewPlaceholder: '输入关键词，如 rm -rf',
+        dangerEmpty: '还没有关键词，留空表示不启用拦截。',
+        dangerDup: '关键词「{a}」已存在（不区分大小写）。',
+        dangerTooMany: '关键词最多 100 条。',
+        dangerTooLong: '关键词最多 200 字符。',
         noProfiles: '还没有主机档案，点「添加主机」新建一台。',
         addProfile: '添加主机',
         hostListBtn: '主机列表',
@@ -196,6 +204,14 @@
         dangerLabel: 'Keywords (one per line)',
         dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
         dangerInvalid: 'At most 100 keywords, 200 characters each.',
+        dangerSummary: '{n} keywords configured',
+        dangerManage: 'Manage keywords',
+        dangerAdd: 'Add',
+        dangerNewPlaceholder: 'Keyword, e.g. rm -rf',
+        dangerEmpty: 'No keywords yet. Leave empty to disable the guard.',
+        dangerDup: 'Keyword "{a}" already exists (case-insensitive).',
+        dangerTooMany: 'At most 100 keywords.',
+        dangerTooLong: 'At most 200 characters per keyword.',
         noProfiles: 'No hosts yet. Click "Add host" to create one.',
         addProfile: 'Add host',
         hostListBtn: 'Host list',
@@ -773,6 +789,13 @@
         // 不能依赖它（旧实现 catch 后直接删除，等于没有确认）。
         var delPair = useState(null)
         var delTarget = delPair[0], setDelTarget = delPair[1]
+        // 危险关键词管理弹窗：列表式增删改查，配置结构仍是 dangerousKeywords 数组。
+        var kwOpenPair = useState(false)
+        var kwOpen = kwOpenPair[0], setKwOpen = kwOpenPair[1]
+        var kwEditPair = useState(null) // { index, value }：行内编辑中的那条
+        var kwEdit = kwEditPair[0], setKwEdit = kwEditPair[1]
+        var kwNewPair = useState('')
+        var kwNew = kwNewPair[0], setKwNew = kwNewPair[1]
         var patchBk = function (patch) {
           setBk(function (prev) {
             var next = {}
@@ -1032,6 +1055,49 @@
           setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
+        var kwList = function () { return (draft.dangerousKeywords || []).slice() }
+        var kwSave = function (list, onOk) {
+          applyDraft({
+            defaultTtl: draft.defaultTtl,
+            rows: draft.rows,
+            dangerousKeywords: list,
+          }, onOk || function () {})
+        }
+        var kwFail = function (key, params) {
+          setMsg({ tone: 'err', text: fmt(t(key), params || {}) })
+        }
+        var kwAdd = function () {
+          var v = String(kwNew || '').trim()
+          if (!v) return
+          var list = kwList()
+          if (list.length >= 100) return kwFail('dangerTooMany')
+          if (v.length > 200) return kwFail('dangerTooLong')
+          if (list.some(function (k) { return k.toLowerCase() === v.toLowerCase() })) {
+            return kwFail('dangerDup', { a: v })
+          }
+          list.push(v)
+          kwSave(list, function () { setKwNew(''); setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var kwCommitEdit = function () {
+          if (!kwEdit) return
+          var v = String(kwEdit.value || '').trim()
+          var list = kwList()
+          if (!v) {
+            list.splice(kwEdit.index, 1) // 编辑框清空＝删除这条
+          } else {
+            if (v.length > 200) return kwFail('dangerTooLong')
+            if (list.some(function (k, i) { return i !== kwEdit.index && k.toLowerCase() === v.toLowerCase() })) {
+              return kwFail('dangerDup', { a: v })
+            }
+            list[kwEdit.index] = v
+          }
+          kwSave(list, function () { setKwEdit(null); setMsg({ tone: 'ok', text: t('saved') }) })
+        }
+        var kwRemove = function (i) {
+          var list = kwList()
+          list.splice(i, 1)
+          kwSave(list, function () { setMsg({ tone: 'ok', text: t('saved') }) })
+        }
         var clearCred = function (ref) {
           if (!api || typeof api.unset !== 'function') return
           Promise.resolve(api.unset(ref)).then(function () {
@@ -1170,26 +1236,15 @@
                   })),
           ),
 
-          h('div', { className: 'dshssh-card' },
+          h('div', { className: 'dshssh-card dshssh-row' },
             h('div', null,
               h('div', { className: 'dshssh-h' }, t('dangerTitle')),
-              h('p', { className: 'dshssh-hint' }, t('dangerHint')),
+              h('p', { className: 'dshssh-hint' }, fmt(t('dangerSummary'), { n: (draft.dangerousKeywords || []).length })),
             ),
-            h('div', { className: 'dshssh-f' },
-              h('label', null, t('dangerLabel')),
-              h('textarea', {
-                className: 'dshssh-ta dshssh-bk-ta',
-                value: (draft.dangerousKeywords || []).join('\n'),
-                placeholder: t('dangerPlaceholder'),
-                onChange: function (ev) {
-                  var lines = ev.target.value.split('\n').map(function (s) { return s.trim() })
-                    .filter(Boolean).slice(0, 100)
-                  setDraft(function (d) {
-                    return { defaultTtl: d.defaultTtl, rows: d.rows, dangerousKeywords: lines }
-                  })
-                },
-              }),
-            ),
+            h('button', {
+              type: 'button', className: 'dshssh-btn', disabled: !writable,
+              onClick: function () { setKwOpen(true) },
+            }, t('dangerManage')),
           ),
 
           h('div', { className: 'dshssh-card' },
@@ -1269,6 +1324,65 @@
             onSubmit: submitHkConfirm,
             onCancel: function () { setHkConfirm(null) },
           }) : null,
+
+          kwOpen ? h('div', {
+            className: 'dshssh-modal',
+            onMouseDown: function (ev) {
+              if (ev.target === ev.currentTarget) { setKwOpen(false); setKwEdit(null) }
+            },
+          }, h('div', { className: 'dshssh-modal-inner' },
+            h('div', { className: 'dshssh-modal-title' },
+              h('span', null, t('dangerTitle') + ' · ' + (draft.dangerousKeywords || []).length),
+            ),
+            h('p', { className: 'dshssh-hint' }, t('dangerHint')),
+            msg ? h('div', { className: 'dshssh-note', 'data-tone': msg.tone }, msg.text) : null,
+            (draft.dangerousKeywords || []).length === 0
+              ? h('p', { className: 'dshssh-hint' }, t('dangerEmpty'))
+              : h('div', { className: 'dshssh-hosts' }, (draft.dangerousKeywords || []).map(function (k, i) {
+                  var editingThis = kwEdit && kwEdit.index === i
+                  return h('div', { className: 'dshssh-host', key: i },
+                    editingThis
+                      ? h('div', { className: 'dshssh-row' },
+                          h('input', {
+                            className: 'dshssh-in', value: kwEdit.value,
+                            placeholder: t('dangerNewPlaceholder'),
+                            onChange: function (ev) { setKwEdit({ index: i, value: ev.target.value }) },
+                            onKeyDown: function (ev) { if (ev.key === 'Enter') kwCommitEdit() },
+                          }),
+                          h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: kwCommitEdit }, t('save')),
+                          h('button', { type: 'button', className: 'dshssh-btn', onClick: function () { setKwEdit(null) } }, t('cancel')),
+                        )
+                      : h('div', { className: 'dshssh-host-main' },
+                          h('code', { className: 'dshssh-fp' }, k),
+                        ),
+                    writable ? h('div', { className: 'dshssh-row' },
+                      !editingThis ? h('button', {
+                        type: 'button', className: 'dshssh-btn',
+                        onClick: function () { setKwEdit({ index: i, value: k }) },
+                      }, t('edit')) : null,
+                      h('button', {
+                        type: 'button', className: 'dshssh-btn dshssh-stop',
+                        onClick: function () { kwRemove(i) },
+                      }, t('remove')),
+                    ) : null,
+                  )
+                })),
+            writable ? h('div', { className: 'dshssh-row' },
+              h('input', {
+                className: 'dshssh-in', value: kwNew,
+                placeholder: t('dangerNewPlaceholder'),
+                onChange: function (ev) { setKwNew(ev.target.value) },
+                onKeyDown: function (ev) { if (ev.key === 'Enter') kwAdd() },
+              }),
+              h('button', { type: 'button', className: 'dshssh-btn dshssh-confirm', onClick: kwAdd }, t('dangerAdd')),
+            ) : null,
+            h('div', { className: 'dshssh-row' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn',
+                onClick: function () { setKwOpen(false); setKwEdit(null) },
+              }, t('close')),
+            ),
+          )) : null,
 
           listOpen ? h('div', {
             className: 'dshssh-modal',
