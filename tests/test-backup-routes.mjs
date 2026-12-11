@@ -7,7 +7,7 @@ const {
   BACKUP_ROUTE_EXPORT,
   BACKUP_ROUTE_PREVIEW,
   BACKUP_ROUTE_IMPORT,
-} = await import('./lib/backup-routes.js')
+} = await import('../lib/backup-routes.js')
 
 function mockResponse() {
   return {

@@ -10,7 +10,7 @@ import {
   mergeCredentials,
   BACKUP_FORMAT,
   BACKUP_VERSION,
-} from './lib/backup.js'
+} from '../lib/backup.js'
 
 // 1. 加密往返：明文完全还原
 {

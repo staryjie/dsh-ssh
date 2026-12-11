@@ -5,6 +5,9 @@
   "type": "module",
   "description": "DSH Desktop SSH/SFTP 工具插件：让 Agent 按档案主动连接远程服务器，执行命令并传输文件。",
   "license": "MIT",
+  "scripts": {
+    "test": "node tests/run-all.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

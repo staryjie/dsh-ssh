@@ -4,9 +4,9 @@ import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from 'node:fs/promises'
-import { normalizeKeyword, normalizeKeywordList } from './lib/keywords.js'
-import { createAuditService } from './lib/audit.js'
-import { createTools } from './lib/tools.js'
+import { normalizeKeyword, normalizeKeywordList } from '../lib/keywords.js'
+import { createAuditService } from '../lib/audit.js'
+import { createTools } from '../lib/tools.js'
 
 // ---------- 归一化函数 ----------
 assert.equal(normalizeKeyword('rm -f'), 'rm -f')

@@ -333,3 +333,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-integrity.ps
 > 不要试图用 `icacls /setintegritylevel` 给单个 Medium 文件补标签：设置完整性标签
 > 需要 WRITE_DAC，低完整性进程没有该权限，会报 `Access is denied`。「删除 + 重建」
 > 是唯一可靠的路径。
+
+## 运行测试
+
+所有回归测试与冒烟测试都在 `tests/` 目录，覆盖审计日志、危险命令拦截、备份、连接管理、凭据、SFTP、主机密钥、路由鉴权与工具边界等。用一条命令串行跑全部测试：
+
+```powershell
+npm test
+```
+
+逐个输出 `[ok]` / `[FAIL]` 并汇总通过数，任一失败退出码非零。测试用 Node 内置 `assert`，不依赖第三方框架；全部用替身（mock），不发真实网络请求、不依赖 approval 服务。若在本机 DSH 环境下提示找不到 node，可用环境变量 `DSH_NODE_BIN` 显式指定真实 `node.exe` 路径（DSH 内 `process.execPath` 指向 Electron 主程序，不能直接用来起子进程）。

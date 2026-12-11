@@ -12,7 +12,7 @@ function refNames(alias) {
     passphrase: p + 'PASSPHRASE',
   }
 }
-import { refNamesFor } from './lib/credentials.js'
+import { refNamesFor } from '../lib/credentials.js'
 const cases = ['prod-web', 'Prod_Web 大厅', '!!!', 'stg', 'MY-HOST', 'a b c', '']
 for (const c of cases) {
   const a = refNames(c), b = refNamesFor(c)

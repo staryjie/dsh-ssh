@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
-import { createAuditService } from './lib/audit.js'
+import { createAuditService } from '../lib/audit.js'
 
 const dir = await mkdtemp(join(tmpdir(), 'dshssh-daily-'))
 
