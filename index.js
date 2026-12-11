@@ -9,6 +9,7 @@ import { createBackupService } from './lib/backup-service.js'
 import { registerBackupRoutes } from './lib/backup-routes.js'
 import { registerConnectionRoutes } from './lib/connection-routes.js'
 import { createRemoteAccessSection } from './lib/prompt.js'
+import { createAuditService } from './lib/audit.js'
 
 export const inject = ['tools', 'credentials']
 
@@ -18,6 +19,8 @@ export const inject = ['tools', 'credentials']
 export const Config = z.object({
   defaultTtl: z.string().default('1h').volatile(),
   profiles: z.any().default({}).volatile(),
+  // 危险命令关键词（大小写不敏感的子串匹配），命中后弹窗让用户确认再执行。
+  dangerousKeywords: z.any().default([]).volatile(),
 })
 
 // Volatile 字段在 apply 的 config 里是 { get() } 包装，统一取值。
@@ -68,8 +71,23 @@ export function apply(ctx, config) {
     const raw = live(config?.defaultTtl, '1h')
     return typeof raw === 'string' && raw ? raw : '1h'
   }
+  const getDangerousKeywords = () => {
+    const raw = live(config?.dangerousKeywords, [])
+    return Array.isArray(raw) ? raw.filter((k) => typeof k === 'string' && k.trim()) : []
+  }
 
   const manager = new ConnectionManager({ defaultTtl: getDefaultTtl })
+
+  // 本机审计日志：连接、命令、SFTP 写操作跨会话留存。可用性优先，失败不阻断业务。
+  const audit = createAuditService()
+
+  // approval 是可选服务：命中危险关键词时弹窗让用户确认；缺失时按 fail-closed 拒绝。
+  let approval
+  try {
+    approval = typeof ctx.get === 'function' ? ctx.get('approval') : undefined
+  } catch {
+    approval = undefined
+  }
 
   // 备份服务：把"读配置 + 读明文凭据 + 写配置 + 写凭据"集中到 Host 侧，
   // Agent 工具与 GUI（经后续注册的 Remote）共用同一实现。
@@ -77,11 +95,21 @@ export function apply(ctx, config) {
   const entry = ctx.fiber?.entry
   const setConfig = async (next) => {
     if (!editor || entry === undefined) throw new Error('当前 profile 无法保存配置（configEditor 不可用）')
-    await editor.edit(entry, (current) => ({ ...current, defaultTtl: next.defaultTtl, profiles: next.profiles }))
+    await editor.edit(entry, (current) => ({
+      ...current,
+      defaultTtl: next.defaultTtl,
+      profiles: next.profiles,
+      // 备份导入只传 defaultTtl/profiles；未带此字段时保留当前规则，避免被清空。
+      dangerousKeywords: Array.isArray(next.dangerousKeywords) ? next.dangerousKeywords : getDangerousKeywords(),
+    }))
   }
   const backupService = createBackupService({
     credentials: ctx.credentials,
-    getConfig: () => ({ defaultTtl: getDefaultTtl(), profiles: live(config?.profiles, {}) }),
+    getConfig: () => ({
+      defaultTtl: getDefaultTtl(),
+      profiles: live(config?.profiles, {}),
+      dangerousKeywords: getDangerousKeywords(),
+    }),
     setConfig,
   })
 
@@ -104,6 +132,9 @@ export function apply(ctx, config) {
     credentials: ctx.credentials,
     resolveLocalPath: makeLocalPathResolver(ctx),
     backupService,
+    audit,
+    approval,
+    getDangerousKeywords,
   })) {
     ctx.effect(() => ctx.tools.register(tool))
   }

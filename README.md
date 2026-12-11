@@ -37,6 +37,7 @@
 
 - **默认连接时限**：从 `30m / 1h / 6h / 1d` 四个选项里选，默认 `1h`；界面不提供手动输入。
 - **主机档案**：列表显示已添加的主机，点「添加主机」打开弹窗，填写名称（别名）、地址、端口、用户名、认证方式。
+- **危险命令拦截**：填关键词（每行一个），Agent 执行远程命令命中时必须经 DSH 审批框确认；留空不启用。详见下文「危险命令拦截」。
 
 弹窗里有「登录凭据」区，按认证方式输入：
 
@@ -53,6 +54,9 @@
       name: '@staryjie/dsh-ssh'
       config:
         defaultTtl: 6h
+        dangerousKeywords:
+          - rm -rf
+          - shutdown
         profiles:
           prod-web:
             host: 192.0.2.10
@@ -73,6 +77,7 @@
 | `port` | 否 | SSH 端口，默认 22 |
 | `username` | 是 | 登录用户名 |
 | `auth` | 否 | `password`（默认）或 `privateKey` |
+| `dangerousKeywords` | 否 | 危险命令关键词数组；命中时弹窗确认，留空/缺省不启用 |
 
 `defaultTtl` 是未指定时限时采用的默认值，配置卡里只能从 `30m`、`1h`、`6h`、`1d` 选，默认 `1h`。若手工改 YAML 写了非预设值，配置卡加载时会回退显示为 `1h`。
 
@@ -145,6 +150,18 @@ ssh_set_credential {
 时限字符串支持：`30m`、`1h`、`6h`、`1d`，也支持 `90 分钟`、`2 小时`、`500ms`；纯数字按小时计，最大 24 小时。工具参数也可直接传数字（毫秒）。
 
 批量执行 `ssh_batch_exec` 参数：`profiles`（别名数组，1–50 台，自动去重保序）、`command`、`timeoutMs`（每台超时，默认 60000）、`concurrency`（并发数，默认 5，范围 1–20）。每台用一次性连接，执行完立即断开。返回 `total`/`succeeded`/`failed` 与每台结果（含 stdout、stderr、exitCode 或 error、elapsedMs）。
+
+### 本机审计日志
+
+连接、命令执行与 SFTP 写操作都会追加到本机 `~/.dsh-ssh/audit.jsonl`（JSON Lines，每行一条），跨会话留存，方便回溯「谁在什么时候对哪台机器做了什么」。记录带时间戳、`event`、`agentId`、`alias` 等字段；命令和路径里的密码、token、Bearer 头与 PEM 私钥在写盘前自动脱敏成 `***`。日志超过 10 MiB 自动轮转、最多保留 2 份；写盘失败只留内部错误，不阻断业务。
+
+记录的事件：`connect`、`exec`、`exec-error`、`sftp-upload`/`sftp-download`/`sftp-write` 等写操作、`sftp-error`，以及危险命令的 `danger-prompt`/`danger-approved`/`danger-blocked`。只读操作（`list`/`read`/`stat`/`readlink`）不记审计。
+
+### 危险命令拦截（可选）
+
+在插件配置卡的「危险命令拦截」里填关键词（每行一个，最多 100 条，每条最多 200 字符），Agent 执行 `ssh_exec` 或 `ssh_batch_exec` 时，只要远程命令包含任一关键词（不区分大小写、子串匹配），就会弹出 DSH 审批框请你确认；只有选「允许一次」才执行，拒绝或取消会直接终止并写 `danger-blocked` 审计。留空则不启用拦截。
+
+审批需要会话处于可交互状态；后台任务若没有开放轮次，无法弹窗时会 **fail-closed 直接拒绝**（这是安全设计，不是故障）。
 
 ### 主机密钥校验（防中间人）
 

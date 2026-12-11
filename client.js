@@ -63,6 +63,11 @@
         presets: '快捷选择',
         profiles: '主机档案',
         profilesHint: 'Agent 用别名连接，不必每次给出主机和用户名。下方只显示当前会话已连接的主机；点「主机列表」查看和管理全部档案。',
+        dangerTitle: '危险命令拦截',
+        dangerHint: 'Agent 执行远程命令时，若命中下列关键词（不区分大小写、子串匹配），会弹窗请你确认后才执行；留空表示不启用拦截。',
+        dangerLabel: '关键词（每行一个）',
+        dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
+        dangerInvalid: '关键词最多 100 条，每条最多 200 字符。',
         noProfiles: '还没有主机档案，点「添加主机」新建一台。',
         addProfile: '添加主机',
         hostListBtn: '主机列表',
@@ -188,6 +193,11 @@
         presets: 'Presets',
         profiles: 'Hosts',
         profilesHint: 'The Agent connects by alias. The list below shows only hosts connected in this session. Click "Host list" to view and manage all profiles.',
+        dangerTitle: 'Dangerous command guard',
+        dangerHint: 'When the Agent runs a remote command containing any keyword below (case-insensitive substring match), it must ask you to confirm before execution. Leave empty to disable.',
+        dangerLabel: 'Keywords (one per line)',
+        dangerPlaceholder: 'rm -rf\nshutdown\nmkfs',
+        dangerInvalid: 'At most 100 keywords, 200 characters each.',
         noProfiles: 'No hosts yet. Click "Add host" to create one.',
         addProfile: 'Add host',
         hostListBtn: 'Host list',
@@ -414,14 +424,17 @@
       }
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
+        var kw = value && Array.isArray(value.dangerousKeywords) ? value.dangerousKeywords : []
         return {
           // 合法写法（含备份/YAML 导入的自定义值）一律保留；只有真正非法的才回退 1h。
           defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
+          dangerousKeywords: kw.filter(function (k) { return typeof k === 'string' && k.trim() }).map(function (k) { return k.trim() }),
         }
       }
       function equalDraft(a, b) {
         if (!a || !b || a.defaultTtl !== b.defaultTtl) return false
+        if ((a.dangerousKeywords || []).join('\n') !== (b.dangerousKeywords || []).join('\n')) return false
         if (a.rows.length !== b.rows.length) return false
         for (var i = 0; i < a.rows.length; i++) {
           var x = a.rows[i], y = b.rows[i]
@@ -432,6 +445,9 @@
         return true
       }
       function validDraft(d) {
+        var kw = d.dangerousKeywords || []
+        if (kw.length > 100) return false
+        for (var k = 0; k < kw.length; k++) if (typeof kw[k] !== 'string' || kw[k].length > 200) return false
         var seen = Object.create(null)
         for (var i = 0; i < d.rows.length; i++) {
           var r = d.rows[i]
@@ -462,6 +478,7 @@
         return [
           { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
+          { op: 'set', path: ['dangerousKeywords'], value: (d.dangerousKeywords || []).slice() },
         ]
       }
 
@@ -991,7 +1008,7 @@
           if (editing.index >= 0) rows[editing.index] = newRow
           else rows.push(newRow)
           rows.sort(function (a, b) { return a.alias.localeCompare(b.alias) })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
 
           // 凭据即时写 ref 空间；留空不改动。
           var names = refNames(alias)
@@ -1013,7 +1030,7 @@
           if (!delTarget) return
           var i = delTarget.index
           var rows = draft.rows.filter(function (_, n) { return n !== i })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows }
+          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
           setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
@@ -1114,7 +1131,7 @@
                 'data-on': draft.defaultTtl.trim().toLowerCase() === v ? '1' : '0',
                 onClick: function () {
                   if (!writable) return
-                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows } })
+                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows, dangerousKeywords: d.dangerousKeywords } })
                 },
               }, v)
             })),
@@ -1156,6 +1173,28 @@
                       ),
                     )
                   })),
+          ),
+
+          h('div', { className: 'dshssh-card' },
+            h('div', null,
+              h('div', { className: 'dshssh-h' }, t('dangerTitle')),
+              h('p', { className: 'dshssh-hint' }, t('dangerHint')),
+            ),
+            h('div', { className: 'dshssh-f' },
+              h('label', null, t('dangerLabel')),
+              h('textarea', {
+                className: 'dshssh-ta dshssh-bk-ta',
+                value: (draft.dangerousKeywords || []).join('\n'),
+                placeholder: t('dangerPlaceholder'),
+                onChange: function (ev) {
+                  var lines = ev.target.value.split('\n').map(function (s) { return s.trim() })
+                    .filter(Boolean).slice(0, 100)
+                  setDraft(function (d) {
+                    return { defaultTtl: d.defaultTtl, rows: d.rows, dangerousKeywords: lines }
+                  })
+                },
+              }),
+            ),
           ),
 
           h('div', { className: 'dshssh-card' },
