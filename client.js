@@ -418,16 +418,25 @@
         if (m) return m + 'm ' + s + 's'
         return s + 's'
       }
-      // 一次性通知：包装 setter，设置后 3 秒按引用相等清除自己那条，避免误清后续消息。
-      // 所有通知调用点统一走包装后的 setter，无需逐个加定时器（防止遗漏导致通知常驻）。
+      // 一次性通知：包装 setter，设置后 3 秒清除自己那条；用序号判断"仍是最后一次设置"，
+      // 对象/字符串都适用，避免轮询重设相同字符串时闪烁或误清；所有通知调用点统一走包装后的 setter。
       function withAutoClear(setFn, ms) {
         var delay = ms || 3000
+        var latest = 0
         return function (obj) {
+          var mine = ++latest
           setFn(obj)
           setTimeout(function () {
-            setFn(function (prev) { return prev === obj ? null : prev })
+            if (mine === latest) setFn(null)
           }, delay)
         }
+      }
+      // load 每 3 秒轮询：只在错误文本变化时重设，避免 withAutoClear 的定时器被反复推迟导致永不消失。
+      var loadErrCache = {}
+      function setLoadErr(key, text, apply) {
+        if (loadErrCache[key] === text) return
+        loadErrCache[key] = text
+        apply(text)
       }
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
@@ -1688,7 +1697,7 @@
         var listState = useState([])
         var rows = listState[0], setRows = listState[1]
         var errState = useState(null)
-        var err = errState[0], setErr = errState[1]
+        var err = errState[0], setErr = withAutoClear(errState[1], 3000)
         var noteState = useState(null)
         var note = noteState[0], setNote = withAutoClear(noteState[1], 3000)
         var ttlState = useState('1h')
@@ -1697,11 +1706,14 @@
         var busy = busyState[0], setBusy = busyState[1]
 
         var load = function () {
-          if (!sessionId) { setErr(t('connNoSession')); return }
+          var key = 'err:' + (sessionId || 'none')
+          if (!sessionId) { setLoadErr(key, t('connNoSession'), setErr); return }
           post(CONN_LIST_PATH, { sessionId: sessionId }, function (data) {
             setRows((data && data.connections) || [])
-            setErr(null)
-          }, function (e) { setErr(fmt(t('connLoadFailed'), { e: e && e.message ? e.message : e })) })
+            setLoadErr(key, null, setErr)
+          }, function (e) {
+            setLoadErr(key, fmt(t('connLoadFailed'), { e: e && e.message ? e.message : e }), setErr)
+          })
         }
         useEffect(function () {
           load()
