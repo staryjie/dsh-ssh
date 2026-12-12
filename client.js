@@ -418,12 +418,49 @@
         if (m) return m + 'm ' + s + 's'
         return s + 's'
       }
-      // 一次性提示：3 秒后按引用相等清除自己那条，避免误清后续消息。
-      function flashMsg(setFn, obj) {
-        setFn(obj)
-        setTimeout(function () {
-          setFn(function (prev) { return prev === obj ? null : prev })
-        }, 3000)
+      // 通用一次性提示：设置值后 ms 毫秒清掉"自己那条"；序号保证只有最后一次设置会被清，
+      // 期间的新设置（或轮询重设相同文本）让旧定时器失效，不会闪烁或误清新值。
+      // 两种模式共用这一套：
+      //   · 整体提示（flashMsg / err / note）：不传 field，setFn 是字符串 state 的 setter，清成 null；
+      //   · 弹窗字段错误（editing.err / hkConfirm.err）：传 field，setFn 是对象 state 的 setter，
+      //     只把该字段写值/清空，不动对象其余部分（不关闭弹窗）；清空还要求值未变，兜底防误清。
+      // token 计数器放在模块级 WeakMap、以 setter 为 key：React 的 setState 在同一次挂载期内引用稳定，
+      // 组件重渲染重建包装函数时仍共享同一计数，旧定时器不会因新包装的计数从 0 开始而误清新提示。
+      var autoClearSeq = new WeakMap()
+      function withAutoClear(setFn, ms, field) {
+        var delay = ms || 3000
+        var seq = autoClearSeq.get(setFn)
+        if (!seq) { seq = { n: 0 }; autoClearSeq.set(setFn, seq) }
+        function clear(value) {
+          if (field == null) { setFn(null); return }
+          setFn(function (prev) {
+            if (!prev || prev[field] !== value) return prev
+            var next = {}
+            Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+            next[field] = ''
+            return next
+          })
+        }
+        return function (value) {
+          var mine = ++seq.n
+          if (field == null) setFn(value)
+          else setFn(function (prev) {
+            var next = {}
+            Object.keys(prev || {}).forEach(function (k) { next[k] = prev[k] })
+            next[field] = value
+            return next
+          })
+          setTimeout(function () {
+            if (mine === seq.n) clear(value)
+          }, delay)
+        }
+      }
+      // load 每 3 秒轮询：只在错误文本变化时重设，避免 withAutoClear 的定时器被反复推迟导致永不消失。
+      var loadErrCache = {}
+      function setLoadErr(key, text, apply) {
+        if (loadErrCache[key] === text) return
+        loadErrCache[key] = text
+        apply(text)
       }
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
@@ -813,11 +850,12 @@
           draft = base; setDraft = function () {}
         }
         var note = useState(null)
-        var msg = note[0], setMsg = note[1]
+        var msg = note[0], setMsg = withAutoClear(note[1], 3000)
         var credInfoPair = useState({})
         var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
         var editingPair = useState(null)
         var editing = editingPair[0], setEditing = editingPair[1]
+        var setEditingErr = withAutoClear(setEditing, 3000, 'err')
         var listPair = useState(false)
         var listOpen = listPair[0], setListOpen = listPair[1]
         var bkPair = useState({ password: '', text: '', busy: '', info: null, fileName: '' })
@@ -835,6 +873,7 @@
         // 待确认主机的「填指纹确认」弹窗：{ alias, pending, value, busy }
         var hkConfirmPair = useState(null)
         var hkConfirm = hkConfirmPair[0], setHkConfirm = hkConfirmPair[1]
+        var setHkErr = withAutoClear(setHkConfirm, 3000, 'err')
         // 删除档案的应用内二次确认：window.confirm 在 DSH WebView 常被拦截/禁用，
         // 不能依赖它（旧实现 catch 后直接删除，等于没有确认）。
         var delPair = useState(null)
@@ -908,7 +947,7 @@
             ? { sessionId: sessionId, id: c.id, ttl: draft.defaultTtl }
             : { sessionId: sessionId, id: c.id }
           post(renew ? CONN_RENEW_PATH : CONN_DISCONNECT_PATH, body, function () {
-            setConnBusy(''); flashMsg(setMsg, { tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
+            setConnBusy(''); setMsg({ tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
           }, function (e) {
             setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
           })
@@ -965,7 +1004,7 @@
                 next[r.alias] = data
                 return next
               })
-              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyCleared') })
+              setMsg({ tone: 'ok', text: t('hostKeyCleared') })
             }
           }, function (e) {
             setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
@@ -981,7 +1020,7 @@
           var alias = hkConfirm.alias
           var supplied = (hkConfirm.value || '').trim()
           if (!supplied) {
-            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '', err: t('hostKeyConfirmPlaceholder') }) })
+            setHkErr(t('hostKeyConfirmPlaceholder'))
             return
           }
           setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '1', err: '' }) })
@@ -994,12 +1033,10 @@
                 next[alias] = data
                 return next
               })
-              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyConfirmed') })
+              setMsg({ tone: 'ok', text: t('hostKeyConfirmed') })
             }
           }, function (e) {
-            setHkConfirm(function (prev) {
-              return Object.assign({}, prev, { busy: '', err: (e && e.message) || String(e) })
-            })
+            setHkErr((e && e.message) || String(e))
           })
         }
         var connMap = {}
@@ -1083,12 +1120,12 @@
           var alias = f.alias.trim(), host = f.host.trim(), username = f.username.trim()
           var port = Number(f.port)
           if (!alias || !host || !username || !Number.isInteger(port) || port < 1 || port > 65535) {
-            patchEditing(function (e) { e.err = t('invalid') })
+            setEditingErr(t('invalid'))
             return
           }
           var dup = draft.rows.some(function (r, i) { return i !== editing.index && r.alias.trim() === alias })
           if (dup) {
-            patchEditing(function (e) { e.err = fmt(t('dupAlias'), { a: alias }) })
+            setEditingErr(fmt(t('dupAlias'), { a: alias }))
             return
           }
           var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() }
@@ -1684,20 +1721,23 @@
         var listState = useState([])
         var rows = listState[0], setRows = listState[1]
         var errState = useState(null)
-        var err = errState[0], setErr = errState[1]
+        var err = errState[0], setErr = withAutoClear(errState[1], 3000)
         var noteState = useState(null)
-        var note = noteState[0], setNote = noteState[1]
+        var note = noteState[0], setNote = withAutoClear(noteState[1], 3000)
         var ttlState = useState('1h')
         var ttl = ttlState[0], setTtl = ttlState[1]
         var busyState = useState('')
         var busy = busyState[0], setBusy = busyState[1]
 
         var load = function () {
-          if (!sessionId) { setErr(t('connNoSession')); return }
+          var key = 'err:' + (sessionId || 'none')
+          if (!sessionId) { setLoadErr(key, t('connNoSession'), setErr); return }
           post(CONN_LIST_PATH, { sessionId: sessionId }, function (data) {
             setRows((data && data.connections) || [])
-            setErr(null)
-          }, function (e) { setErr(fmt(t('connLoadFailed'), { e: e && e.message ? e.message : e })) })
+            setLoadErr(key, null, setErr)
+          }, function (e) {
+            setLoadErr(key, fmt(t('connLoadFailed'), { e: e && e.message ? e.message : e }), setErr)
+          })
         }
         useEffect(function () {
           load()
@@ -1710,7 +1750,7 @@
           setNote(null)
           post(path, body, function (data) {
             setBusy('')
-            flashMsg(setNote, { tone: 'ok', text: okText })
+            setNote({ tone: 'ok', text: okText })
             load()
           }, function (e) {
             setBusy('')

@@ -2,8 +2,8 @@
 // 全部用注入替身，不发真实网络请求。
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { ConnectionManager } from './lib/manager.js'
-import { createTools } from './lib/tools.js'
+import { ConnectionManager } from '../lib/manager.js'
+import { createTools } from '../lib/tools.js'
 
 // ---------- testConnection ----------
 function readyClient() {

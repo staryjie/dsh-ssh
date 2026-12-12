@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createBackupService } from './lib/backup-service.js'
+import { createBackupService } from '../lib/backup-service.js'
 
 // 模拟 Host credentials 服务（ref + record 空间），与 test-credentials.mjs 同构。
 function makeCred(seed = {}) {

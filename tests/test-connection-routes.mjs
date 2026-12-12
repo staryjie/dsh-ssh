@@ -9,7 +9,7 @@ const {
   CONN_ROUTE_DISCONNECT,
   CONN_ROUTE_TEST,
   CONN_ROUTE_HOSTKEY,
-} = await import('./lib/connection-routes.js')
+} = await import('../lib/connection-routes.js')
 
 function mockResponse() {
   return {

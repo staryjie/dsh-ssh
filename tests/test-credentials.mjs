@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readCredential, writeCredential, deleteCredential, listCredentialAliases, refNamesFor } from './lib/credentials.js'
+import { readCredential, writeCredential, deleteCredential, listCredentialAliases, refNamesFor } from '../lib/credentials.js'
 
 // 模拟 Host credentials 服务：ref 空间 + record 空间
 function makeCred(seed = {}) {

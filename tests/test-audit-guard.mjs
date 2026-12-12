@@ -4,8 +4,8 @@ import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp, readFile } from 'node:fs/promises'
-import { redact, createAuditService } from './lib/audit.js'
-import { createTools } from './lib/tools.js'
+import { redact, createAuditService } from '../lib/audit.js'
+import { createTools } from '../lib/tools.js'
 
 // ---------- 脱敏 ----------
 assert.equal(redact('password=hunter2'), 'password=***')

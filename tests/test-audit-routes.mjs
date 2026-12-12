@@ -1,7 +1,7 @@
 // 覆盖 lib/audit-routes.js：只读审计查询路由的注册、owner 校验、查询白名单。
 import assert from 'node:assert/strict'
 
-const { registerAuditRoutes, AUDIT_ROUTE_READ } = await import('./lib/audit-routes.js')
+const { registerAuditRoutes, AUDIT_ROUTE_READ } = await import('../lib/audit-routes.js')
 
 function mockResponse() {
   return {

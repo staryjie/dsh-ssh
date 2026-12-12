@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 
 const {
   SECTION_NAME, SECTION_ORDER, SECTION_TEXT, createRemoteAccessSection,
-} = await import('./lib/prompt.js')
+} = await import('../lib/prompt.js')
 
 // 1) section 定义字段完整、类型正确。
 const section = createRemoteAccessSection()
@@ -29,7 +29,7 @@ assert.equal(section.complete, undefined)
 assert.equal(section.replacement, undefined)
 
 // 3) apply() 注册行为。用最小 ctx 替身，捕获 effect 收到的 section 与 disposer。
-const { apply } = await import('./index.js')
+const { apply } = await import('../index.js')
 
 function makeCtx({ withSystemPrompt = true } = {}) {
   const effects = []

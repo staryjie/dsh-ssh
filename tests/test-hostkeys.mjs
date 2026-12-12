@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import {
   fingerprintOf, normalizeFingerprint, readKnownHostKey, readPendingHostKey,
   writePendingHostKey, writeKnownHostKey, deleteKnownHostKey, confirmHostKey, createHostKeyGate, makeHostVerifier,
-} from './lib/hostkeys.js'
+} from '../lib/hostkeys.js'
 
 // 简易内存凭据服务：模拟 readRecord/modifyRecord/deleteRecord。
 function memCredentials(seed = {}) {
