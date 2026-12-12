@@ -418,31 +418,38 @@
         if (m) return m + 'm ' + s + 's'
         return s + 's'
       }
-      // 一次性通知：包装 setter，设置后 3 秒清除自己那条；用序号判断"仍是最后一次设置"，
-      // 对象/字符串都适用，避免轮询重设相同字符串时闪烁或误清；所有通知调用点统一走包装后的 setter。
-      function withAutoClear(setFn, ms) {
+      // 通用一次性提示：设置值后 ms 毫秒清掉"自己那条"；序号保证只有最后一次设置会被清，
+      // 期间的新设置（或轮询重设相同文本）让旧定时器失效，不会闪烁或误清新值。
+      // 两种模式共用这一套：
+      //   · 整体提示（flashMsg / err / note）：不传 field，setFn 是字符串 state 的 setter，清成 null；
+      //   · 弹窗字段错误（editing.err / hkConfirm.err）：传 field，setFn 是对象 state 的 setter，
+      //     只把该字段写值/清空，不动对象其余部分（不关闭弹窗）；清空还要求值未变，兜底防误清。
+      function withAutoClear(setFn, ms, field) {
         var delay = ms || 3000
         var latest = 0
-        return function (obj) {
-          var mine = ++latest
-          setFn(obj)
-          setTimeout(function () {
-            if (mine === latest) setFn(null)
-          }, delay)
-        }
-      }
-      // 表单弹窗内的字段级错误（editing.err / hkConfirm.err）：设置后 ms 毫秒只清该字段，不关闭弹窗。
-      // 靠"值未变才清"兜底：期间用户改字段或再次触发校验，字段值已变则旧定时器不再动它。
-      function clearFieldLater(setObj, field, text, ms) {
-        setTimeout(function () {
-          setObj(function (prev) {
-            if (!prev || prev[field] !== text) return prev
+        function clear(value) {
+          if (field == null) { setFn(null); return }
+          setFn(function (prev) {
+            if (!prev || prev[field] !== value) return prev
             var next = {}
             Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
             next[field] = ''
             return next
           })
-        }, ms || 3000)
+        }
+        return function (value) {
+          var mine = ++latest
+          if (field == null) setFn(value)
+          else setFn(function (prev) {
+            var next = {}
+            Object.keys(prev || {}).forEach(function (k) { next[k] = prev[k] })
+            next[field] = value
+            return next
+          })
+          setTimeout(function () {
+            if (mine === latest) clear(value)
+          }, delay)
+        }
       }
       // load 每 3 秒轮询：只在错误文本变化时重设，避免 withAutoClear 的定时器被反复推迟导致永不消失。
       var loadErrCache = {}
@@ -844,6 +851,7 @@
         var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
         var editingPair = useState(null)
         var editing = editingPair[0], setEditing = editingPair[1]
+        var setEditingErr = withAutoClear(setEditing, 3000, 'err')
         var listPair = useState(false)
         var listOpen = listPair[0], setListOpen = listPair[1]
         var bkPair = useState({ password: '', text: '', busy: '', info: null, fileName: '' })
@@ -861,6 +869,7 @@
         // 待确认主机的「填指纹确认」弹窗：{ alias, pending, value, busy }
         var hkConfirmPair = useState(null)
         var hkConfirm = hkConfirmPair[0], setHkConfirm = hkConfirmPair[1]
+        var setHkErr = withAutoClear(setHkConfirm, 3000, 'err')
         // 删除档案的应用内二次确认：window.confirm 在 DSH WebView 常被拦截/禁用，
         // 不能依赖它（旧实现 catch 后直接删除，等于没有确认）。
         var delPair = useState(null)
@@ -1007,9 +1016,7 @@
           var alias = hkConfirm.alias
           var supplied = (hkConfirm.value || '').trim()
           if (!supplied) {
-            var msg = t('hostKeyConfirmPlaceholder')
-            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '', err: msg }) })
-            clearFieldLater(setHkConfirm, 'err', msg)
+            setHkErr(t('hostKeyConfirmPlaceholder'))
             return
           }
           setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '1', err: '' }) })
@@ -1025,11 +1032,7 @@
               setMsg({ tone: 'ok', text: t('hostKeyConfirmed') })
             }
           }, function (e) {
-            var errMsg = (e && e.message) || String(e)
-            setHkConfirm(function (prev) {
-              return Object.assign({}, prev, { busy: '', err: errMsg })
-            })
-            clearFieldLater(setHkConfirm, 'err', errMsg)
+            setHkErr((e && e.message) || String(e))
           })
         }
         var connMap = {}
@@ -1113,16 +1116,12 @@
           var alias = f.alias.trim(), host = f.host.trim(), username = f.username.trim()
           var port = Number(f.port)
           if (!alias || !host || !username || !Number.isInteger(port) || port < 1 || port > 65535) {
-            var invalidMsg = t('invalid')
-            patchEditing(function (e) { e.err = invalidMsg })
-            clearFieldLater(setEditing, 'err', invalidMsg)
+            setEditingErr(t('invalid'))
             return
           }
           var dup = draft.rows.some(function (r, i) { return i !== editing.index && r.alias.trim() === alias })
           if (dup) {
-            var dupMsg = fmt(t('dupAlias'), { a: alias })
-            patchEditing(function (e) { e.err = dupMsg })
-            clearFieldLater(setEditing, 'err', dupMsg)
+            setEditingErr(fmt(t('dupAlias'), { a: alias }))
             return
           }
           var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() }
