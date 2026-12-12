@@ -431,6 +431,19 @@
           }, delay)
         }
       }
+      // 表单弹窗内的字段级错误（editing.err / hkConfirm.err）：设置后 ms 毫秒只清该字段，不关闭弹窗。
+      // 靠"值未变才清"兜底：期间用户改字段或再次触发校验，字段值已变则旧定时器不再动它。
+      function clearFieldLater(setObj, field, text, ms) {
+        setTimeout(function () {
+          setObj(function (prev) {
+            if (!prev || prev[field] !== text) return prev
+            var next = {}
+            Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+            next[field] = ''
+            return next
+          })
+        }, ms || 3000)
+      }
       // load 每 3 秒轮询：只在错误文本变化时重设，避免 withAutoClear 的定时器被反复推迟导致永不消失。
       var loadErrCache = {}
       function setLoadErr(key, text, apply) {
@@ -994,7 +1007,9 @@
           var alias = hkConfirm.alias
           var supplied = (hkConfirm.value || '').trim()
           if (!supplied) {
-            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '', err: t('hostKeyConfirmPlaceholder') }) })
+            var msg = t('hostKeyConfirmPlaceholder')
+            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '', err: msg }) })
+            clearFieldLater(setHkConfirm, 'err', msg)
             return
           }
           setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '1', err: '' }) })
@@ -1010,9 +1025,11 @@
               setMsg({ tone: 'ok', text: t('hostKeyConfirmed') })
             }
           }, function (e) {
+            var errMsg = (e && e.message) || String(e)
             setHkConfirm(function (prev) {
-              return Object.assign({}, prev, { busy: '', err: (e && e.message) || String(e) })
+              return Object.assign({}, prev, { busy: '', err: errMsg })
             })
+            clearFieldLater(setHkConfirm, 'err', errMsg)
           })
         }
         var connMap = {}
@@ -1096,12 +1113,16 @@
           var alias = f.alias.trim(), host = f.host.trim(), username = f.username.trim()
           var port = Number(f.port)
           if (!alias || !host || !username || !Number.isInteger(port) || port < 1 || port > 65535) {
-            patchEditing(function (e) { e.err = t('invalid') })
+            var invalidMsg = t('invalid')
+            patchEditing(function (e) { e.err = invalidMsg })
+            clearFieldLater(setEditing, 'err', invalidMsg)
             return
           }
           var dup = draft.rows.some(function (r, i) { return i !== editing.index && r.alias.trim() === alias })
           if (dup) {
-            patchEditing(function (e) { e.err = fmt(t('dupAlias'), { a: alias }) })
+            var dupMsg = fmt(t('dupAlias'), { a: alias })
+            patchEditing(function (e) { e.err = dupMsg })
+            clearFieldLater(setEditing, 'err', dupMsg)
             return
           }
           var newRow = { alias: alias, host: host, port: port, username: username, auth: f.auth, hostKey: (f.hostKey || '').trim() }

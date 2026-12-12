@@ -57,4 +57,39 @@ setErr('错误B')
 await new Promise((r) => setTimeout(r, 30))
 assert.equal(state, '错误B', '错误文本变化后，旧定时器不得误清新错误')
 
+// 字段级自动清除（clearFieldLater）：只清对象里的 err 字段，不动其余字段。
+function clearFieldLater(setObj, field, text, ms) {
+  setTimeout(function () {
+    setObj(function (prev) {
+      if (!prev || prev[field] !== text) return prev
+      var next = {}
+      Object.keys(prev).forEach(function (k) { next[k] = prev[k] })
+      next[field] = ''
+      return next
+    })
+  }, ms || 3000)
+}
+
+// 场景5：校验错误只清 err 字段，弹窗对象其余部分保留
+let form = { index: -1, fields: { alias: 'a', host: 'h' }, err: '' }
+const setForm = (v) => { form = typeof v === 'function' ? v(form) : v }
+const errText = '别名重复'
+setForm(Object.assign({}, form, { err: errText }))
+clearFieldLater(setForm, 'err', errText, 40)
+assert.equal(form.err, errText, '校验错误立即生效')
+await new Promise((r) => setTimeout(r, 60))
+assert.equal(form.err, '', '3 秒后 err 字段被清空')
+assert.equal(form.fields.alias, 'a', '弹窗其余字段（fields）保留')
+assert.equal(form.index, -1, '弹窗其余字段（index）保留')
+
+// 场景6：期间 err 值变化（用户改字段或再次校验），旧定时器不得误清
+form = { alias: 'x', err: '' }
+setForm(Object.assign({}, form, { err: '旧错误' }))
+const oldErr = '旧错误'
+clearFieldLater(setForm, 'err', oldErr, 40)
+await new Promise((r) => setTimeout(r, 20))
+setForm(Object.assign({}, form, { err: '新错误' })) // err 值变化
+await new Promise((r) => setTimeout(r, 30))
+assert.equal(form.err, '新错误', 'err 值变化后，旧定时器不得误清')
+
 console.log('test-with-auto-clear: ok')
