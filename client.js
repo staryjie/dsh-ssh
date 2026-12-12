@@ -424,9 +424,13 @@
       //   · 整体提示（flashMsg / err / note）：不传 field，setFn 是字符串 state 的 setter，清成 null；
       //   · 弹窗字段错误（editing.err / hkConfirm.err）：传 field，setFn 是对象 state 的 setter，
       //     只把该字段写值/清空，不动对象其余部分（不关闭弹窗）；清空还要求值未变，兜底防误清。
+      // token 计数器放在模块级 WeakMap、以 setter 为 key：React 的 setState 在同一次挂载期内引用稳定，
+      // 组件重渲染重建包装函数时仍共享同一计数，旧定时器不会因新包装的计数从 0 开始而误清新提示。
+      var autoClearSeq = new WeakMap()
       function withAutoClear(setFn, ms, field) {
         var delay = ms || 3000
-        var latest = 0
+        var seq = autoClearSeq.get(setFn)
+        if (!seq) { seq = { n: 0 }; autoClearSeq.set(setFn, seq) }
         function clear(value) {
           if (field == null) { setFn(null); return }
           setFn(function (prev) {
@@ -438,7 +442,7 @@
           })
         }
         return function (value) {
-          var mine = ++latest
+          var mine = ++seq.n
           if (field == null) setFn(value)
           else setFn(function (prev) {
             var next = {}
@@ -447,7 +451,7 @@
             return next
           })
           setTimeout(function () {
-            if (mine === latest) clear(value)
+            if (mine === seq.n) clear(value)
           }, delay)
         }
       }

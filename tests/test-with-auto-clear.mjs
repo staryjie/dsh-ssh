@@ -1,11 +1,14 @@
 // 验证 client.js 的统一 withAutoClear 语义：设置值后 ms 毫秒清自己那条；
 // token 保证只有最后一次设置会被清；传 field 时只清对象该字段、不动其余部分。
-// 实现与 client.js 保持同步（整体提示与弹窗字段错误共用这一套）。
+// 实现与 client.js 保持同步：token 计数器放在模块级 WeakMap、以 setter 为 key，
+// 跨渲染重建包装函数时仍共享同一计数（旧定时器不得因新包装计数从 0 开始而误清）。
 import assert from 'node:assert/strict'
 
+const autoClearSeq = new WeakMap()
 function withAutoClear(setFn, ms, field) {
   var delay = ms || 3000
-  var latest = 0
+  var seq = autoClearSeq.get(setFn)
+  if (!seq) { seq = { n: 0 }; autoClearSeq.set(setFn, seq) }
   function clear(value) {
     if (field == null) { setFn(null); return }
     setFn(function (prev) {
@@ -17,7 +20,7 @@ function withAutoClear(setFn, ms, field) {
     })
   }
   return function (value) {
-    var mine = ++latest
+    var mine = ++seq.n
     if (field == null) setFn(value)
     else setFn(function (prev) {
       var next = {}
@@ -26,7 +29,7 @@ function withAutoClear(setFn, ms, field) {
       return next
     })
     setTimeout(function () {
-      if (mine === latest) clear(value)
+      if (mine === seq.n) clear(value)
     }, delay)
   }
 }
@@ -95,5 +98,17 @@ await new Promise((r) => setTimeout(r, 25)) // 旧定时器此刻触发（值已
 assert.equal(form.err, '新错误', 'err 值变化后，旧定时器不得误清新错误')
 await new Promise((r) => setTimeout(r, 25))
 assert.equal(form.err, '', '最后一条校验错误到点后清除')
+
+// 场景7：跨渲染——用同一 setter 重新创建包装函数（模拟重渲染），旧定时器不得误清新包装设置的值。
+state = null
+const setReRender = withAutoClear(rawSet, 40)
+setReRender('旧值')
+await new Promise((r) => setTimeout(r, 20))
+const setReRender2 = withAutoClear(rawSet, 40) // 重渲染：新的包装函数，闭包计数会从 0 开始
+setReRender2('新值')
+await new Promise((r) => setTimeout(r, 25)) // 旧定时器此刻触发
+assert.equal(state, '新值', '跨渲染重建包装后，旧定时器不得误清新值')
+await new Promise((r) => setTimeout(r, 25))
+assert.equal(state, null, '新包装自己的定时器到点后清除')
 
 console.log('test-with-auto-clear: ok')
