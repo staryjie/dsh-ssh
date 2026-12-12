@@ -418,12 +418,16 @@
         if (m) return m + 'm ' + s + 's'
         return s + 's'
       }
-      // 一次性提示：3 秒后按引用相等清除自己那条，避免误清后续消息。
-      function flashMsg(setFn, obj) {
-        setFn(obj)
-        setTimeout(function () {
-          setFn(function (prev) { return prev === obj ? null : prev })
-        }, 3000)
+      // 一次性通知：包装 setter，设置后 3 秒按引用相等清除自己那条，避免误清后续消息。
+      // 所有通知调用点统一走包装后的 setter，无需逐个加定时器（防止遗漏导致通知常驻）。
+      function withAutoClear(setFn, ms) {
+        var delay = ms || 3000
+        return function (obj) {
+          setFn(obj)
+          setTimeout(function () {
+            setFn(function (prev) { return prev === obj ? null : prev })
+          }, delay)
+        }
       }
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
@@ -813,7 +817,7 @@
           draft = base; setDraft = function () {}
         }
         var note = useState(null)
-        var msg = note[0], setMsg = note[1]
+        var msg = note[0], setMsg = withAutoClear(note[1], 3000)
         var credInfoPair = useState({})
         var credInfo = credInfoPair[0], setCredInfo = credInfoPair[1]
         var editingPair = useState(null)
@@ -908,7 +912,7 @@
             ? { sessionId: sessionId, id: c.id, ttl: draft.defaultTtl }
             : { sessionId: sessionId, id: c.id }
           post(renew ? CONN_RENEW_PATH : CONN_DISCONNECT_PATH, body, function () {
-            setConnBusy(''); flashMsg(setMsg, { tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
+            setConnBusy(''); setMsg({ tone: 'ok', text: renew ? t('connRenewed') : t('connDisconnected') }); loadConns()
           }, function (e) {
             setConnBusy(''); setMsg({ tone: 'err', text: fmt(t('connFailed'), { e: (e && e.message) || e }) })
           })
@@ -965,7 +969,7 @@
                 next[r.alias] = data
                 return next
               })
-              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyCleared') })
+              setMsg({ tone: 'ok', text: t('hostKeyCleared') })
             }
           }, function (e) {
             setMsg({ tone: 'err', text: fmt(t('connFail'), { e: (e && e.message) || e }) })
@@ -994,7 +998,7 @@
                 next[alias] = data
                 return next
               })
-              flashMsg(setMsg, { tone: 'ok', text: t('hostKeyConfirmed') })
+              setMsg({ tone: 'ok', text: t('hostKeyConfirmed') })
             }
           }, function (e) {
             setHkConfirm(function (prev) {
@@ -1686,7 +1690,7 @@
         var errState = useState(null)
         var err = errState[0], setErr = errState[1]
         var noteState = useState(null)
-        var note = noteState[0], setNote = noteState[1]
+        var note = noteState[0], setNote = withAutoClear(noteState[1], 3000)
         var ttlState = useState('1h')
         var ttl = ttlState[0], setTtl = ttlState[1]
         var busyState = useState('')
@@ -1710,7 +1714,7 @@
           setNote(null)
           post(path, body, function (data) {
             setBusy('')
-            flashMsg(setNote, { tone: 'ok', text: okText })
+            setNote({ tone: 'ok', text: okText })
             load()
           }, function (e) {
             setBusy('')
