@@ -59,7 +59,7 @@ function makeAudit() {
   const rows = []
   return { rows, write: (e) => { rows.push(e); return Promise.resolve() } }
 }
-function setup({ keywords = [], approval, audit = makeAudit(), sftp, client } = {}) {
+function setup({ keywords = [], approvalGate, audit = makeAudit(), sftp, client } = {}) {
   let getCalls = 0, connectCalls = 0
   const entry = {
     id: 'c1', alias: 'h1', host: '10.0.0.1', port: 22, username: 'root',
@@ -77,7 +77,7 @@ function setup({ keywords = [], approval, audit = makeAudit(), sftp, client } = 
     getDefaultTtl: () => '1h',
     credentials: {},
     audit,
-    approval,
+    approvalGate,
     getDangerousKeywords: () => keywords,
   })
   return {
@@ -95,7 +95,7 @@ const execCtx = { agent: { id: 's1' }, signal: undefined, callId: 'call-1' }
 // 无关键词：直接执行，写 exec 审计，不弹窗；命令里的敏感值已脱敏。
 {
   const { audit, find } = setup({
-    approval: { request: async () => { throw new Error('不应弹窗') } },
+    approvalGate: { submit: async () => { throw new Error('不应弹窗') } },
   })
   const out = await find('ssh_exec').execute(
     { connectionId: 'c1', command: 'echo password=hunter2' }, execCtx)
@@ -111,14 +111,14 @@ const execCtx = { agent: { id: 's1' }, signal: undefined, callId: 'call-1' }
   const calls = []
   const { find } = setup({
     audit,
-    approval: { request: async (req) => { calls.push(req); return 'allowed-once' } },
+    approvalGate: { submit: async (req) => { calls.push(req); return 'allowed-once' } },
     keywords: ['rm -rf', 'shutdown'],
   })
   const out = await find('ssh_exec').execute({ connectionId: 'c1', command: 'RM -RF /tmp/x' }, execCtx)
   assert.equal(out.exitCode, 0)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].toolName, 'ssh_exec')
-  assert.ok(calls[0].displayReason.zh.includes('rm -rf'))
+  assert.equal(calls[0].tool, 'ssh_exec')
+  assert.ok(calls[0].keyword.includes('rm -rf'))
   assert.deepEqual(audit.rows.map((r) => r.event), ['danger-prompt', 'danger-approved', 'exec'])
 }
 
@@ -127,7 +127,7 @@ const execCtx = { agent: { id: 's1' }, signal: undefined, callId: 'call-1' }
   const audit = makeAudit()
   const { find, manager } = setup({
     audit,
-    approval: { request: async () => 'rejected' },
+    approvalGate: { submit: async () => 'rejected' },
     keywords: ['shutdown'],
   })
   await assert.rejects(
@@ -138,10 +138,10 @@ const execCtx = { agent: { id: 's1' }, signal: undefined, callId: 'call-1' }
   assert.equal(manager.counts().getCalls, 1, 'get 在 guard 前调用，但 exec 未执行')
 }
 
-// approval 缺失：fail-closed。
+// approvalGate 缺失：fail-closed。
 {
   const audit = makeAudit()
-  const { find } = setup({ audit, approval: undefined, keywords: ['rm -rf'] })
+  const { find } = setup({ audit, approvalGate: undefined, keywords: ['rm -rf'] })
   await assert.rejects(
     find('ssh_exec').execute({ connectionId: 'c1', command: 'rm -rf /' }, execCtx),
     /无法请求用户确认/,
@@ -149,12 +149,12 @@ const execCtx = { agent: { id: 's1' }, signal: undefined, callId: 'call-1' }
   assert.equal(audit.rows.at(-1).reason, 'approval-unavailable')
 }
 
-// approval.request 抛错：fail-closed。
+// approvalGate.submit 抛错：fail-closed。
 {
   const audit = makeAudit()
   const { find } = setup({
     audit,
-    approval: { request: async () => { throw new Error('no open turn') } },
+    approvalGate: { submit: async () => { throw new Error('no open turn') } },
     keywords: ['rm -rf'],
   })
   await assert.rejects(
@@ -170,7 +170,7 @@ const execCtx = { agent: { id: 's1' }, signal: undefined, callId: 'call-1' }
   let asked = 0
   const { find, manager } = setup({
     audit,
-    approval: { request: async () => { asked++; return 'rejected' } },
+    approvalGate: { submit: async () => { asked++; return 'rejected' } },
     keywords: ['mkfs'],
   })
   await assert.rejects(

@@ -9,6 +9,8 @@ import { createBackupService } from './lib/backup-service.js'
 import { registerBackupRoutes } from './lib/backup-routes.js'
 import { registerConnectionRoutes } from './lib/connection-routes.js'
 import { registerAuditRoutes } from './lib/audit-routes.js'
+import { createApprovalGate } from './lib/approval-gate.js'
+import { registerApprovalRoutes } from './lib/approval-routes.js'
 import { createRemoteAccessSection } from './lib/prompt.js'
 import { createAuditService } from './lib/audit.js'
 import { normalizeKeywordList } from './lib/keywords.js'
@@ -80,13 +82,9 @@ export function apply(ctx, config) {
   // 本机审计日志：连接、命令、SFTP 写操作跨会话留存。可用性优先，失败不阻断业务。
   const audit = createAuditService()
 
-  // approval 是可选服务：命中危险关键词时弹窗让用户确认；缺失时按 fail-closed 拒绝。
-  let approval
-  try {
-    approval = typeof ctx.get === 'function' ? ctx.get('approval') : undefined
-  } catch {
-    approval = undefined
-  }
+  // 自建危险命令审批队列：命中关键词时挂起工具调用，等用户弹窗确认。
+  // 不用 DSH approval：子会话策略被钉死 never，确认永远弹不出、一律被拒。
+  const approvalGate = createApprovalGate()
 
   // 备份服务：把"读配置 + 读明文凭据 + 写配置 + 写凭据"集中到 Host 侧，
   // Agent 工具与 GUI（经后续注册的 Remote）共用同一实现。
@@ -125,6 +123,8 @@ export function apply(ctx, config) {
   registerConnectionRoutes(ctx, manager, webServer, { credentials: ctx.credentials, getProfiles })
   // 配置卡审计日志弹窗：只读查询本机审计记录。
   registerAuditRoutes(ctx, audit, webServer)
+  // 危险命令审批弹窗：查询待审批项 / 提交允许或拒绝。
+  registerApprovalRoutes(ctx, approvalGate, webServer)
 
   for (const tool of createTools({
     manager,
@@ -134,7 +134,7 @@ export function apply(ctx, config) {
     resolveLocalPath: makeLocalPathResolver(ctx),
     backupService,
     audit,
-    approval,
+    approvalGate,
     getDangerousKeywords,
   })) {
     ctx.effect(() => ctx.tools.register(tool))
@@ -147,10 +147,16 @@ export function apply(ctx, config) {
     if (!agentId) return
     const scope = this?.ctx ?? this
     if (!scope || typeof scope.effect !== 'function') return
-    const dispose = scope.effect(() => () => manager.disconnectByAgent(agentId))
+    const dispose = scope.effect(() => () => {
+      manager.disconnectByAgent(agentId)
+      approvalGate.cancelByAgent(agentId)
+    })
     ctx.effect(() => dispose)
   })
 
-  // 插件卸载时关闭所有连接。
-  ctx.effect(() => () => manager.dispose())
+  // 插件卸载时关闭所有连接，并拒绝所有仍在等待的审批（失败关闭）。
+  ctx.effect(() => () => {
+    manager.dispose()
+    approvalGate.dispose()
+  })
 }
