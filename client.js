@@ -1578,18 +1578,17 @@
                   })),
           ),
 
-          h('div', { className: 'dshssh-card dshssh-row' },
-            h('div', null,
-              h('div', { className: 'dshssh-h' }, t('dangerTitle')),
-              h('p', { className: 'dshssh-hint' }, fmt(t('dangerSummary'), { n: (draft.dangerousKeywords || []).length })),
-            ),
-            h('button', {
-              type: 'button', className: 'dshssh-btn', disabled: !writable,
-              onClick: function () { setKwOpen(true) },
-            }, t('dangerManage')),
-          ),
-
           h('div', { className: 'dshssh-card' },
+            h('div', { className: 'dshssh-row' },
+              h('div', null,
+                h('div', { className: 'dshssh-h' }, t('dangerTitle')),
+                h('p', { className: 'dshssh-hint' }, fmt(t('dangerSummary'), { n: (draft.dangerousKeywords || []).length })),
+              ),
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: !writable,
+                onClick: function () { setKwOpen(true) },
+              }, t('dangerManage')),
+            ),
             h('div', { className: 'dshssh-row' },
               h('span', { className: 'dshssh-lbl' }, t('apprTimeout')),
               h('input', {
