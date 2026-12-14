@@ -84,6 +84,9 @@
         dangerDup: '关键词「%a」已存在（不区分大小写）。',
         dangerTooMany: '关键词最多 100 条。',
         dangerTooLong: '关键词最多 200 字符。',
+        apprTimeout: '审批超时（秒）',
+        apprTimeoutHint: '危险命令弹窗在 %n 秒内未处理将自动拒绝执行。范围 30–600 秒。',
+        apprTimeoutInvalid: '审批超时须为 30–600 之间的整数。',
         auditTitle: '审计日志',
         auditHint: '本机会话与命令操作记录（含危险命令拦截），存在 ~/.dsh-ssh/audit.jsonl。',
         auditManage: '查看日志',
@@ -253,6 +256,9 @@
         dangerDup: 'Keyword "%a" already exists (case-insensitive).',
         dangerTooMany: 'At most 100 keywords.',
         dangerTooLong: 'At most 200 characters per keyword.',
+        apprTimeout: 'Approval timeout (seconds)',
+        apprTimeoutHint: 'An unanswered dangerous-command dialog is denied automatically after %n seconds. Range 30–600 seconds.',
+        apprTimeoutInvalid: 'Approval timeout must be an integer between 30 and 600.',
         auditTitle: 'Audit log',
         auditHint: 'Local session and command records (including danger interceptions) at ~/.dsh-ssh/audit.jsonl.',
         auditManage: 'View log',
@@ -695,6 +701,7 @@
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
         var kw = value && Array.isArray(value.dangerousKeywords) ? value.dangerousKeywords : []
+        var to = value && Number(value.approvalTimeout)
         var seenKw = Object.create(null)
         var normalizedKw = []
         kw.forEach(function (k) {
@@ -706,10 +713,12 @@
           defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
           dangerousKeywords: normalizedKw,
+          approvalTimeout: Number.isInteger(to) && to >= 30 && to <= 600 ? to : 120,
         }
       }
       function equalDraft(a, b) {
         if (!a || !b || a.defaultTtl !== b.defaultTtl) return false
+        if (a.approvalTimeout !== b.approvalTimeout) return false
         if ((a.dangerousKeywords || []).join('\n') !== (b.dangerousKeywords || []).join('\n')) return false
         if (a.rows.length !== b.rows.length) return false
         for (var i = 0; i < a.rows.length; i++) {
@@ -724,6 +733,7 @@
         var kw = d.dangerousKeywords || []
         if (kw.length > 100) return false
         for (var k = 0; k < kw.length; k++) if (typeof kw[k] !== 'string' || kw[k].length > 200) return false
+        if (!Number.isInteger(d.approvalTimeout) || d.approvalTimeout < 30 || d.approvalTimeout > 600) return false
         var seen = Object.create(null)
         for (var i = 0; i < d.rows.length; i++) {
           var r = d.rows[i]
@@ -755,6 +765,7 @@
           { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
           { op: 'set', path: ['dangerousKeywords'], value: (d.dangerousKeywords || []).slice() },
+          { op: 'set', path: ['approvalTimeout'], value: d.approvalTimeout },
         ]
       }
 
@@ -769,6 +780,7 @@
         '.dshssh-in{font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-label-primary,#555);background:transparent;color:var(--dsw-alias-label-primary);min-width:0}',
         '.dshssh-in:focus{outline:2px solid var(--dsw-alias-link,currentColor);outline-offset:1px}',
         '.dshssh-lbl{min-width:64px;color:var(--dsw-alias-label-secondary);font-size:12px}',
+        '.dshssh-unit{color:var(--dsw-alias-label-tertiary);font-size:12px}',
         '.dshssh-presets{display:flex;gap:6px;flex-wrap:wrap}',
         '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-secondary);cursor:pointer}',
         '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
@@ -1318,7 +1330,11 @@
           if (editing.index >= 0) rows[editing.index] = newRow
           else rows.push(newRow)
           rows.sort(function (a, b) { return a.alias.localeCompare(b.alias) })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
+          var nd = {
+            defaultTtl: draft.defaultTtl, rows: rows,
+            dangerousKeywords: draft.dangerousKeywords,
+            approvalTimeout: draft.approvalTimeout,
+          }
 
           // 凭据即时写 ref 空间；留空不改动。
           var names = refNames(alias)
@@ -1340,7 +1356,11 @@
           if (!delTarget) return
           var i = delTarget.index
           var rows = draft.rows.filter(function (_, n) { return n !== i })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
+          var nd = {
+            defaultTtl: draft.defaultTtl, rows: rows,
+            dangerousKeywords: draft.dangerousKeywords,
+            approvalTimeout: draft.approvalTimeout,
+          }
           setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
@@ -1350,6 +1370,7 @@
             defaultTtl: draft.defaultTtl,
             rows: draft.rows,
             dangerousKeywords: list,
+            approvalTimeout: draft.approvalTimeout,
           }, onOk || function () {})
         }
         var kwFail = function (key, params) {
@@ -1513,7 +1534,7 @@
                 'data-on': draft.defaultTtl.trim().toLowerCase() === v ? '1' : '0',
                 onClick: function () {
                   if (!writable) return
-                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows, dangerousKeywords: d.dangerousKeywords } })
+                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows, dangerousKeywords: d.dangerousKeywords, approvalTimeout: d.approvalTimeout } })
                 },
               }, v)
             })),
@@ -1566,6 +1587,28 @@
               type: 'button', className: 'dshssh-btn', disabled: !writable,
               onClick: function () { setKwOpen(true) },
             }, t('dangerManage')),
+          ),
+
+          h('div', { className: 'dshssh-card' },
+            h('div', { className: 'dshssh-row' },
+              h('span', { className: 'dshssh-lbl' }, t('apprTimeout')),
+              h('input', {
+                className: 'dshssh-in', type: 'number', min: '30', max: '600', step: '1',
+                value: String(draft.approvalTimeout), disabled: !writable,
+                onChange: function (ev) {
+                  var n = Number(ev.target.value)
+                  setDraft(function (d) {
+                    return {
+                      defaultTtl: d.defaultTtl, rows: d.rows,
+                      dangerousKeywords: d.dangerousKeywords,
+                      approvalTimeout: Number.isInteger(n) && n >= 30 && n <= 600 ? n : d.approvalTimeout,
+                    }
+                  })
+                },
+              }),
+              h('span', { className: 'dshssh-unit' }, 's'),
+            ),
+            h('p', { className: 'dshssh-hint' }, fmt(t('apprTimeoutHint'), { n: draft.approvalTimeout })),
           ),
 
           h('div', { className: 'dshssh-card dshssh-row' },

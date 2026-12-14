@@ -129,4 +129,31 @@ import {
   assert.equal(await p, APPROVAL_ALLOW)
 }
 
+// ---- 11. 动态超时：timeoutMs 为函数，配置改动后下一条用新值 ----
+{
+  let configuredMs = 5000
+  const gate = createApprovalGate({ timeoutMs: () => configuredMs })
+  const p1 = gate.submit({ sessionId: 's1', command: 'a' })
+  assert.equal(gate.list()[0].expiresAt - gate.list()[0].createdAt, 5000)
+  configuredMs = 9000
+  const p2 = gate.submit({ sessionId: 's1', command: 'b' })
+  const rows = gate.list()
+  assert.equal(rows.find((r) => r.command === 'a').expiresAt - rows.find((r) => r.command === 'a').createdAt, 5000,
+    '已挂起项锁定提交时超时')
+  assert.equal(rows.find((r) => r.command === 'b').expiresAt - rows.find((r) => r.command === 'b').createdAt, 9000,
+    '新项用配置改动后的超时')
+  gate.decide(rows.find((r) => r.command === 'a').id, APPROVAL_DENY)
+  gate.decide(rows.find((r) => r.command === 'b').id, APPROVAL_DENY)
+  await Promise.all([p1, p2])
+}
+
+// ---- 12. 非法 timeoutMs（0/负/NaN）回退 120s ----
+{
+  const gate = createApprovalGate({ timeoutMs: () => NaN })
+  const p = gate.submit({ sessionId: 's1', command: 'a' })
+  assert.equal(gate.list()[0].expiresAt - gate.list()[0].createdAt, 120000)
+  gate.decide(gate.list()[0].id, APPROVAL_DENY)
+  await p
+}
+
 console.log('approval gate: all assertions passed')

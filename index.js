@@ -25,6 +25,8 @@ export const Config = z.object({
   profiles: z.any().default({}).volatile(),
   // 危险命令关键词（大小写不敏感的子串匹配），命中后弹窗让用户确认再执行。
   dangerousKeywords: z.any().default([]).volatile(),
+  // 危险命令审批超时（秒）：30–600，默认 120。超时未处理一律拒绝执行。
+  approvalTimeout: z.any().default(120).volatile(),
 })
 
 // Volatile 字段在 apply 的 config 里是 { get() } 包装，统一取值。
@@ -76,6 +78,12 @@ export function apply(ctx, config) {
     return typeof raw === 'string' && raw ? raw : '1h'
   }
   const getDangerousKeywords = () => normalizeKeywordList(live(config?.dangerousKeywords, []))
+  // 审批超时：秒 → 毫秒，钳制到 30–600s；非数字回退 120s。getter 让配置改动即时生效。
+  const getApprovalTimeoutMs = () => {
+    const raw = Number(live(config?.approvalTimeout, 120))
+    const sec = Number.isFinite(raw) ? Math.min(600, Math.max(30, Math.floor(raw))) : 120
+    return sec * 1000
+  }
 
   const manager = new ConnectionManager({ defaultTtl: getDefaultTtl })
 
@@ -84,7 +92,7 @@ export function apply(ctx, config) {
 
   // 自建危险命令审批队列：命中关键词时挂起工具调用，等用户弹窗确认。
   // 不用 DSH approval：子会话策略被钉死 never，确认永远弹不出、一律被拒。
-  const approvalGate = createApprovalGate()
+  const approvalGate = createApprovalGate({ timeoutMs: getApprovalTimeoutMs })
 
   // 备份服务：把"读配置 + 读明文凭据 + 写配置 + 写凭据"集中到 Host 侧，
   // Agent 工具与 GUI（经后续注册的 Remote）共用同一实现。
@@ -97,7 +105,12 @@ export function apply(ctx, config) {
       defaultTtl: next.defaultTtl,
       profiles: next.profiles,
       // 备份导入只传 defaultTtl/profiles；未带此字段时保留当前规则，避免被清空。
+      // 备份导入只传 defaultTtl/profiles；未带此字段时保留当前规则，避免被清空。
       dangerousKeywords: Array.isArray(next.dangerousKeywords) ? next.dangerousKeywords : getDangerousKeywords(),
+      // 旧备份包不带 approvalTimeout 时保留当前值，避免被重置成 120。
+      approvalTimeout: next.approvalTimeout === undefined || next.approvalTimeout === null
+        ? Math.round(getApprovalTimeoutMs() / 1000)
+        : (Number.isFinite(Number(next.approvalTimeout)) ? Number(next.approvalTimeout) : 120),
     }))
   }
   const backupService = createBackupService({
@@ -106,6 +119,7 @@ export function apply(ctx, config) {
       defaultTtl: getDefaultTtl(),
       profiles: live(config?.profiles, {}),
       dangerousKeywords: getDangerousKeywords(),
+      approvalTimeout: getApprovalTimeoutMs() / 1000,
     }),
     setConfig,
   })
