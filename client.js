@@ -1225,6 +1225,9 @@
               setMsg({ tone: 'ok', text: t('hostKeyConfirmed') })
             }
           }, function (e) {
+            // 必须清 busy：否则确认失败（如指纹不匹配）后弹窗永久停在忙碌态，
+            // 确认/取消/遮罩全被禁用，看起来像"界面卡死"。setHkErr 只改 err 字段，不会动 busy。
+            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '' }) })
             setHkErr((e && e.message) || String(e))
           })
         }
