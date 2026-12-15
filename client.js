@@ -59,6 +59,12 @@
         'connect', 'exec', 'exec-error', 'sftp-error',
         'danger-prompt', 'danger-approved', 'danger-blocked',
       ]
+      // 日志类别：执行日志与危险拦截互斥，合起来即全部事件；用于弹窗的粗筛下拉。
+      var AUDIT_CATEGORIES = [
+        { value: '', label: 'auditCategoryAll', events: [] },
+        { value: 'danger', label: 'auditCategoryDanger', events: ['danger-prompt', 'danger-approved', 'danger-blocked'] },
+        { value: 'exec', label: 'auditCategoryExec', events: ['connect', 'exec', 'exec-error', 'sftp-error'] },
+      ]
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -93,6 +99,9 @@
         auditLoading: '读取中…',
         auditEmpty: '暂无审计记录。',
         auditFilterAll: '全部事件',
+        auditCategoryAll: '全部类别',
+        auditCategoryDanger: '危险指令拦截',
+        auditCategoryExec: '执行日志',
         auditReload: '刷新',
         auditAliasAll: '全部档案',
         auditAgentPlaceholder: '会话 ID（完整）',
@@ -265,6 +274,9 @@
         auditLoading: 'Loading…',
         auditEmpty: 'No audit records yet.',
         auditFilterAll: 'All events',
+        auditCategoryAll: 'All categories',
+        auditCategoryDanger: 'Danger blocks',
+        auditCategoryExec: 'Execution logs',
         auditReload: 'Refresh',
         auditAliasAll: 'All hosts',
         auditAgentPlaceholder: 'Session ID (full)',
@@ -1083,6 +1095,8 @@
         var auditBusy = auditBusyPair[0], setAuditBusy = auditBusyPair[1]
         var auditFilterPair = useState('')
         var auditFilter = auditFilterPair[0], setAuditFilter = auditFilterPair[1]
+        var auditCategoryPair = useState('')
+        var auditCategory = auditCategoryPair[0], setAuditCategory = auditCategoryPair[1]
         var auditAliasPair = useState('')
         var auditAlias = auditAliasPair[0], setAuditAlias = auditAliasPair[1]
         var auditAgentPair = useState('')
@@ -1409,11 +1423,15 @@
           var alias = o.alias !== undefined ? o.alias : auditAlias
           var agent = o.agentId !== undefined ? o.agentId : auditAgent
           var offset = o.offset !== undefined ? o.offset : auditOffset
+          var categoryValue = o.category !== undefined ? o.category : auditCategory
           setAuditBusy(true)
           var body = { limit: AUDIT_PAGE_SIZE, offset: offset }
           if (filter) body.event = filter
           if (alias) body.alias = alias
           if (agent) body.agentId = agent
+          // 类别是粗筛：把类别映射成事件数组交给后端，与上面的 event 单选取交集。
+          var category = AUDIT_CATEGORIES.filter(function (c) { return c.value === categoryValue })[0]
+          if (category && category.events.length) body.events = category.events.slice()
           post(AUDIT_READ_PATH, body, function (data) {
             var entries = Array.isArray(data.entries) ? data.entries : []
             setAuditRows(entries)
@@ -1760,6 +1778,16 @@
             h('div', { className: 'dshssh-modal-title' }, h('span', null, t('auditTitle'))),
             h('p', { className: 'dshssh-hint' }, t('auditHint')),
             h('div', { className: 'dshssh-row' },
+              h('select', {
+                className: 'dshssh-in', value: auditCategory,
+                onChange: function (ev) {
+                  var v = ev.target.value
+                  setAuditCategory(v); setAuditOffset(0)
+                  auditLoad({ category: v, offset: 0 })
+                },
+              }, AUDIT_CATEGORIES.map(function (c) {
+                return h('option', { key: c.value, value: c.value }, t(c.label))
+              })),
               h('select', {
                 className: 'dshssh-in', value: auditFilter,
                 onChange: function (ev) {

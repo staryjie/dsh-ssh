@@ -83,6 +83,33 @@ const owner = { principal: { kind: 'owner' } }
   assert.equal(q.evil, undefined)
 }
 
+// 类别筛选：events 数组放行、去重、去空白；与 event 单选取交集
+{
+  const res = mockResponse()
+  await route.handler(mockRequest({
+    body: JSON.stringify({
+      events: ['danger-prompt', 'danger-blocked', 'danger-prompt', ' ', 3],
+      event: 'danger-blocked', limit: 50,
+    }),
+  }), res, owner)
+  assert.equal(res.statusCode, 200)
+  const q = captured[captured.length - 1]
+  assert.deepEqual(q, {
+    event: 'danger-blocked',
+    events: ['danger-prompt', 'danger-blocked'],
+    limit: 50,
+  })
+}
+
+// events 全为空时不下发该字段
+{
+  const res = mockResponse()
+  await route.handler(mockRequest({ body: JSON.stringify({ events: ['', '  ', 5] }) }), res, owner)
+  assert.equal(res.statusCode, 200)
+  const q = captured[captured.length - 1]
+  assert.equal(q.events, undefined)
+}
+
 // webServer 缺失：注册跳过、不抛错
 {
   const c = makeCtx()
