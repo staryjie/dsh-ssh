@@ -9,6 +9,8 @@ import { createBackupService } from './lib/backup-service.js'
 import { registerBackupRoutes } from './lib/backup-routes.js'
 import { registerConnectionRoutes } from './lib/connection-routes.js'
 import { registerAuditRoutes } from './lib/audit-routes.js'
+import { createApprovalGate } from './lib/approval-gate.js'
+import { registerApprovalRoutes } from './lib/approval-routes.js'
 import { createRemoteAccessSection } from './lib/prompt.js'
 import { createAuditService } from './lib/audit.js'
 import { normalizeKeywordList } from './lib/keywords.js'
@@ -23,6 +25,8 @@ export const Config = z.object({
   profiles: z.any().default({}).volatile(),
   // 危险命令关键词（大小写不敏感的子串匹配），命中后弹窗让用户确认再执行。
   dangerousKeywords: z.any().default([]).volatile(),
+  // 危险命令审批超时（秒）：30–600，默认 120。超时未处理一律拒绝执行。
+  approvalTimeout: z.any().default(120).volatile(),
 })
 
 // Volatile 字段在 apply 的 config 里是 { get() } 包装，统一取值。
@@ -74,19 +78,21 @@ export function apply(ctx, config) {
     return typeof raw === 'string' && raw ? raw : '1h'
   }
   const getDangerousKeywords = () => normalizeKeywordList(live(config?.dangerousKeywords, []))
+  // 审批超时：秒 → 毫秒，钳制到 30–600s；非数字回退 120s。getter 让配置改动即时生效。
+  const getApprovalTimeoutMs = () => {
+    const raw = Number(live(config?.approvalTimeout, 120))
+    const sec = Number.isFinite(raw) ? Math.min(600, Math.max(30, Math.floor(raw))) : 120
+    return sec * 1000
+  }
 
   const manager = new ConnectionManager({ defaultTtl: getDefaultTtl })
 
   // 本机审计日志：连接、命令、SFTP 写操作跨会话留存。可用性优先，失败不阻断业务。
   const audit = createAuditService()
 
-  // approval 是可选服务：命中危险关键词时弹窗让用户确认；缺失时按 fail-closed 拒绝。
-  let approval
-  try {
-    approval = typeof ctx.get === 'function' ? ctx.get('approval') : undefined
-  } catch {
-    approval = undefined
-  }
+  // 自建危险命令审批队列：命中关键词时挂起工具调用，等用户弹窗确认。
+  // 不用 DSH approval：子会话策略被钉死 never，确认永远弹不出、一律被拒。
+  const approvalGate = createApprovalGate({ timeoutMs: getApprovalTimeoutMs })
 
   // 备份服务：把"读配置 + 读明文凭据 + 写配置 + 写凭据"集中到 Host 侧，
   // Agent 工具与 GUI（经后续注册的 Remote）共用同一实现。
@@ -99,7 +105,12 @@ export function apply(ctx, config) {
       defaultTtl: next.defaultTtl,
       profiles: next.profiles,
       // 备份导入只传 defaultTtl/profiles；未带此字段时保留当前规则，避免被清空。
+      // 备份导入只传 defaultTtl/profiles；未带此字段时保留当前规则，避免被清空。
       dangerousKeywords: Array.isArray(next.dangerousKeywords) ? next.dangerousKeywords : getDangerousKeywords(),
+      // 旧备份包不带 approvalTimeout 时保留当前值，避免被重置成 120。
+      approvalTimeout: next.approvalTimeout === undefined || next.approvalTimeout === null
+        ? Math.round(getApprovalTimeoutMs() / 1000)
+        : (Number.isFinite(Number(next.approvalTimeout)) ? Number(next.approvalTimeout) : 120),
     }))
   }
   const backupService = createBackupService({
@@ -108,6 +119,7 @@ export function apply(ctx, config) {
       defaultTtl: getDefaultTtl(),
       profiles: live(config?.profiles, {}),
       dangerousKeywords: getDangerousKeywords(),
+      approvalTimeout: getApprovalTimeoutMs() / 1000,
     }),
     setConfig,
   })
@@ -125,6 +137,8 @@ export function apply(ctx, config) {
   registerConnectionRoutes(ctx, manager, webServer, { credentials: ctx.credentials, getProfiles })
   // 配置卡审计日志弹窗：只读查询本机审计记录。
   registerAuditRoutes(ctx, audit, webServer)
+  // 危险命令审批弹窗：查询待审批项 / 提交允许或拒绝。
+  registerApprovalRoutes(ctx, approvalGate, webServer)
 
   for (const tool of createTools({
     manager,
@@ -134,7 +148,7 @@ export function apply(ctx, config) {
     resolveLocalPath: makeLocalPathResolver(ctx),
     backupService,
     audit,
-    approval,
+    approvalGate,
     getDangerousKeywords,
   })) {
     ctx.effect(() => ctx.tools.register(tool))
@@ -147,10 +161,16 @@ export function apply(ctx, config) {
     if (!agentId) return
     const scope = this?.ctx ?? this
     if (!scope || typeof scope.effect !== 'function') return
-    const dispose = scope.effect(() => () => manager.disconnectByAgent(agentId))
+    const dispose = scope.effect(() => () => {
+      manager.disconnectByAgent(agentId)
+      approvalGate.cancelByAgent(agentId)
+    })
     ctx.effect(() => dispose)
   })
 
-  // 插件卸载时关闭所有连接。
-  ctx.effect(() => () => manager.dispose())
+  // 插件卸载时关闭所有连接，并拒绝所有仍在等待的审批（失败关闭）。
+  ctx.effect(() => () => {
+    manager.dispose()
+    approvalGate.dispose()
+  })
 }

@@ -51,6 +51,9 @@
       var CONN_TAB_KIND = 'dsh-ssh-connections'
       var SIDEBAR_TAB_SLOT = 'sidebar.right.pane.tab'
       var AUDIT_READ_PATH = '/dsh-ssh/audit/read'
+      var APPROVAL_LIST_PATH = '/dsh-ssh/approval/list'
+      var APPROVAL_DECIDE_PATH = '/dsh-ssh/approval/decide'
+      var APPROVAL_POLL_MS = 1200
       var AUDIT_PAGE_SIZE = 50
       var AUDIT_EVENTS = [
         'connect', 'exec', 'exec-error', 'sftp-error',
@@ -81,6 +84,9 @@
         dangerDup: '关键词「%a」已存在（不区分大小写）。',
         dangerTooMany: '关键词最多 100 条。',
         dangerTooLong: '关键词最多 200 字符。',
+        apprTimeout: '审批超时（秒）',
+        apprTimeoutHint: '危险命令弹窗在 %n 秒内未处理将自动拒绝执行。范围 30–600 秒。',
+        apprTimeoutInvalid: '审批超时须为 30–600 之间的整数。',
         auditTitle: '审计日志',
         auditHint: '本机会话与命令操作记录（含危险命令拦截），存在 ~/.dsh-ssh/audit.jsonl。',
         auditManage: '查看日志',
@@ -208,6 +214,24 @@
         testing: '测试中…',
         connOK: '连接成功（%t）',
         connFail: '连接失败：%e',
+        // 危险命令审批弹窗
+        apprTitle: '危险命令确认',
+        apprHint: 'Agent 请求执行一条命中危险关键词的命令，请核对后决定是否放行。拒绝或超时都会阻止执行。',
+        apprKeyword: '命中关键词',
+        apprCommand: '完整命令',
+        apprTarget: '目标主机',
+        apprFrom: '发起会话',
+        apprAllow: '允许执行一次',
+        apprDeny: '拒绝执行',
+        apprBusy: '处理中…',
+        apprDoneAllow: '已允许，命令继续执行',
+        apprDoneDeny: '已拒绝，命令已取消',
+        apprFailed: '操作失败：%e',
+        apprExpires: '请在 %t 内决定',
+        apprMultiple: '另有 %n 条待确认',
+        apprNoTarget: '（未指定）',
+        apprUnknown: '未知',
+        apprLoadFail: '读取待确认命令失败：%e',
       }
       var en = {
         title: 'SSH / SFTP tools',
@@ -232,6 +256,9 @@
         dangerDup: 'Keyword "%a" already exists (case-insensitive).',
         dangerTooMany: 'At most 100 keywords.',
         dangerTooLong: 'At most 200 characters per keyword.',
+        apprTimeout: 'Approval timeout (seconds)',
+        apprTimeoutHint: 'An unanswered dangerous-command dialog is denied automatically after %n seconds. Range 30–600 seconds.',
+        apprTimeoutInvalid: 'Approval timeout must be an integer between 30 and 600.',
         auditTitle: 'Audit log',
         auditHint: 'Local session and command records (including danger interceptions) at ~/.dsh-ssh/audit.jsonl.',
         auditManage: 'View log',
@@ -359,6 +386,24 @@
         testing: 'Testing…',
         connOK: 'Connected (%t)',
         connFail: 'Connection failed: %e',
+        // dangerous command approval dialog
+        apprTitle: 'Confirm dangerous command',
+        apprHint: 'The Agent requested a command that matched a dangerous keyword. Review it before allowing. Denying or timing out blocks execution.',
+        apprKeyword: 'Matched keyword',
+        apprCommand: 'Full command',
+        apprTarget: 'Target host',
+        apprFrom: 'Requested by session',
+        apprAllow: 'Allow once',
+        apprDeny: 'Deny',
+        apprBusy: 'Working…',
+        apprDoneAllow: 'Allowed; command is continuing',
+        apprDoneDeny: 'Denied; command was cancelled',
+        apprFailed: 'Action failed: %e',
+        apprExpires: 'Decide within %t',
+        apprMultiple: '%n more awaiting confirmation',
+        apprNoTarget: '(none)',
+        apprUnknown: 'unknown',
+        apprLoadFail: 'Failed to load pending approvals: %e',
       }
 
       var TTL_PRESETS = ['10m', '30m', '1h', '3h', '6h', '12h', '18h', '24h']
@@ -462,6 +507,134 @@
         loadErrCache[key] = text
         apply(text)
       }
+      // ---- 危险命令审批：跨会话共享的待审批队列 + 单一弹窗 -----------------
+      // 每个会话头部挂一个 ApprovalMonitor 轮询，但弹窗只渲染一次（共享 bus.status），
+      // 避免多个会话各弹一个窗。bus 放在闭包模块级，所有实例共享。
+      var approvalBus = {
+        items: [],
+        status: null, // { id, tone, text }
+        claimed: null, // 正在处理的审批 id，防止重复提交
+        listeners: [],
+        emit: function () {
+          for (var i = 0; i < approvalBus.listeners.length; i++) approvalBus.listeners[i]()
+        },
+        setStatus: function (s) { approvalBus.status = s; approvalBus.emit() },
+      }
+      function useApproval() {
+        var tickState = useState(0)
+        var force = tickState[1]
+        useEffect(function () {
+          function listener() {
+            force(function (n) { return n + 1 })
+          }
+          approvalBus.listeners.push(listener)
+          return function () {
+            var i = approvalBus.listeners.indexOf(listener)
+            if (i >= 0) approvalBus.listeners.splice(i, 1)
+          }
+        }, [])
+        return approvalBus
+      }
+      function approvalTarget(item) {
+        var v = item && item.target
+        if (!v) return ''
+        if (typeof v === 'string') {
+          try {
+            var o = JSON.parse(v)
+            if (o && typeof o === 'object') {
+              if (Array.isArray(o)) return o.join(', ')
+              if (o.alias && o.host) return o.alias + ' (' + o.host + (o.port ? ':' + o.port : '') + ')'
+              if (o.host) return o.host + (o.port ? ':' + o.port : '')
+            }
+          } catch (_) { /* 普通字符串直接用 */ }
+          return v
+        }
+        return String(v)
+      }
+      // 会话头部监听器：轮询全局待审批项，有则更新共享 bus。
+      function ApprovalMonitor() {
+        useEffect(function () {
+          var alive = true
+          function poll() {
+            post(APPROVAL_LIST_PATH, {}, function (data) {
+              if (!alive) return
+              var next = (data && Array.isArray(data.pending)) ? data.pending : []
+              var changed = next.length !== approvalBus.items.length ||
+                next.some(function (it, i) { return it.id !== approvalBus.items[i]?.id })
+              approvalBus.items = next
+              if (changed) approvalBus.emit()
+            }, function () { /* 轮询失败静默，下轮再试 */ })
+          }
+          poll()
+          var timer = setInterval(poll, APPROVAL_POLL_MS)
+          return function () { alive = false; clearInterval(timer) }
+        }, [])
+        return null
+      }
+      // 单一审批弹窗：展示完整命令、命中词、目标主机、发起会话；允许/拒绝。
+      function ApprovalDialog(p) {
+        var t = p.t
+        var bus = useApproval() // 订阅 bus 变化重渲染；浮层全局唯一，无需多实例 owner 交接
+        ensureCss()
+        var items = bus.items
+        if (!items.length) return null
+        var item = items[0]
+        var status = bus.status
+        var statusSame = status && status.id === item.id
+        var busy = statusSame && status.tone === 'busy'
+        var decide = function (outcome) {
+          if (!item || busy || !item.id) return
+          if (bus.claimed && bus.claimed !== item.id) return
+          bus.claimed = item.id
+          bus.setStatus({ id: item.id, tone: 'busy', text: t('apprBusy') })
+          post(APPROVAL_DECIDE_PATH, { id: item.id, outcome: outcome }, function () {
+            bus.claimed = null
+            bus.items = bus.items.filter(function (x) { return x.id !== item.id })
+            bus.setStatus({ id: item.id, tone: 'ok', text: outcome === 'allowed-once' ? t('apprDoneAllow') : t('apprDoneDeny') })
+            setTimeout(function () {
+              if (bus.status && bus.status.id === item.id) bus.setStatus(null)
+            }, 2500)
+          }, function (e) {
+            bus.claimed = null
+            bus.setStatus({ id: item.id, tone: 'err', text: fmt(t('apprFailed'), { e: e && e.message ? e.message : e }) })
+          })
+        }
+        var target = approvalTarget(item) || t('apprNoTarget')
+        return h('div', { className: 'dshssh-modal', role: 'dialog', 'aria-modal': 'true' },
+          h('div', { className: 'dshssh-modal-inner' },
+            h('h3', { className: 'dshssh-modal-title' }, t('apprTitle')),
+            h('p', { className: 'dshssh-appr-msg' }, t('apprHint')),
+            h('dl', { className: 'dshssh-appr-kv' },
+              h('dt', null, t('apprKeyword')),
+              h('dd', { className: 'dshssh-appr-kw' }, item.keyword || t('apprUnknown')),
+              h('dt', null, t('apprTarget')),
+              h('dd', null, target),
+              h('dt', null, t('apprFrom')),
+              h('dd', null, item.sessionId || t('apprUnknown')),
+            ),
+            h('div', null,
+              h('div', { className: 'dshssh-lbl' }, t('apprCommand')),
+              h('div', { className: 'dshssh-appr-cmd' }, item.command || ''),
+            ),
+            items.length > 1 ? h('p', { className: 'dshssh-appr-msg' }, fmt(t('apprMultiple'), { n: items.length - 1 })) : null,
+            Number.isFinite(item.remainingMs) ? h('p', { className: 'dshssh-appr-msg' }, fmt(t('apprExpires'), { t: fmtMs(item.remainingMs) })) : null,
+            statusSame && status.tone !== 'busy' ? h('p', {
+              className: 'dshssh-note', 'data-tone': status.tone,
+            }, status.text) : null,
+            h('div', { className: 'dshssh-appr-actions' },
+              h('button', {
+                type: 'button', className: 'dshssh-btn dshssh-deny',
+                disabled: busy, onClick: function () { decide('rejected') },
+              }, t('apprDeny')),
+              h('button', {
+                type: 'button', className: 'dshssh-btn dshssh-allow',
+                disabled: busy, onClick: function () { decide('allowed-once') },
+              }, busy ? t('apprBusy') : t('apprAllow')),
+            ),
+          ),
+        )
+      }
+
       function backupPost(path, body, onOk, onErr) {
         if (typeof fetch !== 'function') { onErr(new Error('fetch unavailable')); return }
         fetch(path, {
@@ -520,6 +693,7 @@
       function draftFrom(value) {
         var raw = value && typeof value.defaultTtl === 'string' ? value.defaultTtl.trim().toLowerCase() : ''
         var kw = value && Array.isArray(value.dangerousKeywords) ? value.dangerousKeywords : []
+        var to = value && Number(value.approvalTimeout)
         var seenKw = Object.create(null)
         var normalizedKw = []
         kw.forEach(function (k) {
@@ -531,10 +705,12 @@
           defaultTtl: isValidTtl(raw) ? raw : '1h',
           rows: toRows(value),
           dangerousKeywords: normalizedKw,
+          approvalTimeout: Number.isInteger(to) && to >= 30 && to <= 600 ? to : 120,
         }
       }
       function equalDraft(a, b) {
         if (!a || !b || a.defaultTtl !== b.defaultTtl) return false
+        if (a.approvalTimeout !== b.approvalTimeout) return false
         if ((a.dangerousKeywords || []).join('\n') !== (b.dangerousKeywords || []).join('\n')) return false
         if (a.rows.length !== b.rows.length) return false
         for (var i = 0; i < a.rows.length; i++) {
@@ -549,6 +725,7 @@
         var kw = d.dangerousKeywords || []
         if (kw.length > 100) return false
         for (var k = 0; k < kw.length; k++) if (typeof kw[k] !== 'string' || kw[k].length > 200) return false
+        if (!Number.isInteger(d.approvalTimeout) || d.approvalTimeout < 30 || d.approvalTimeout > 600) return false
         var seen = Object.create(null)
         for (var i = 0; i < d.rows.length; i++) {
           var r = d.rows[i]
@@ -580,6 +757,7 @@
           { op: 'set', path: ['defaultTtl'], value: ttl },
           { op: 'set', path: ['profiles'], value: profiles },
           { op: 'set', path: ['dangerousKeywords'], value: (d.dangerousKeywords || []).slice() },
+          { op: 'set', path: ['approvalTimeout'], value: d.approvalTimeout },
         ]
       }
 
@@ -594,6 +772,7 @@
         '.dshssh-in{font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-label-primary,#555);background:transparent;color:var(--dsw-alias-label-primary);min-width:0}',
         '.dshssh-in:focus{outline:2px solid var(--dsw-alias-link,currentColor);outline-offset:1px}',
         '.dshssh-lbl{min-width:64px;color:var(--dsw-alias-label-secondary);font-size:12px}',
+        '.dshssh-unit{color:var(--dsw-alias-label-tertiary);font-size:12px}',
         '.dshssh-presets{display:flex;gap:6px;flex-wrap:wrap}',
         '.dshssh-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-secondary);cursor:pointer}',
         '.dshssh-chip[data-on="1"]{border-color:var(--dsw-alias-link);color:var(--dsw-alias-link);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
@@ -623,7 +802,7 @@
         '.dshssh-header-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;white-space:nowrap}',
         '.dshssh-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-header-btn span{font-weight:600}',
-        '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45)}',
+        '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45);pointer-events:auto}',
         '.dshssh-modal-inner{width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:14px;padding:18px;display:grid;gap:12px;background:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff));color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l);box-shadow:0 12px 40px rgba(0,0,0,.28)}',
         '.dshssh-modal-title{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:600;margin:0}',
         '.dshssh-fields{display:grid;gap:10px}',
@@ -633,6 +812,16 @@
         '.dshssh-modal .dshssh-in{width:100%;box-sizing:border-box}',
         '.dshssh-ta{font:inherit;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-label-primary,#555);background:transparent;color:var(--dsw-alias-label-primary);min-height:72px;resize:vertical;width:100%;box-sizing:border-box}',
         '.dshssh-cred{border-top:1px dashed var(--dsw-alias-border-l);padding-top:8px;display:grid;gap:8px}',
+        // 审批弹窗：命令等长文本用等宽 + 自动换行，按钮分色。
+        '.dshssh-appr-kv{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;font-size:12px;align-items:start}',
+        '.dshssh-appr-kv dt{color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+        '.dshssh-appr-kv dd{margin:0;min-width:0;overflow-wrap:anywhere;word-break:break-word}',
+        '.dshssh-appr-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;white-space:pre-wrap;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));border-radius:8px;padding:8px 10px;max-height:180px;overflow:auto}',
+        '.dshssh-appr-kw{color:var(--dsw-alias-state-error-primary,#ff453a);font-weight:600}',
+        '.dshssh-appr-msg{font-size:12px;color:var(--dsw-alias-label-secondary)}',
+        '.dshssh-appr-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}',
+        '.dshssh-btn.dshssh-allow{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 22%,transparent);border-color:var(--dsw-alias-state-success-primary,#34c759)}',
+        '.dshssh-btn.dshssh-deny{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#ff453a) 18%,transparent);border-color:var(--dsw-alias-state-error-primary,#ff453a)}',
         '.dshssh-configured{color:var(--dsw-alias-label-tertiary);font-size:11px}',
         '.dshssh-head{justify-content:space-between;flex-wrap:nowrap;gap:12px}',
       ].join('\n')
@@ -1036,6 +1225,9 @@
               setMsg({ tone: 'ok', text: t('hostKeyConfirmed') })
             }
           }, function (e) {
+            // 必须清 busy：否则确认失败（如指纹不匹配）后弹窗永久停在忙碌态，
+            // 确认/取消/遮罩全被禁用，看起来像"界面卡死"。setHkErr 只改 err 字段，不会动 busy。
+            setHkConfirm(function (prev) { return Object.assign({}, prev, { busy: '' }) })
             setHkErr((e && e.message) || String(e))
           })
         }
@@ -1133,7 +1325,11 @@
           if (editing.index >= 0) rows[editing.index] = newRow
           else rows.push(newRow)
           rows.sort(function (a, b) { return a.alias.localeCompare(b.alias) })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
+          var nd = {
+            defaultTtl: draft.defaultTtl, rows: rows,
+            dangerousKeywords: draft.dangerousKeywords,
+            approvalTimeout: draft.approvalTimeout,
+          }
 
           // 凭据即时写 ref 空间；留空不改动。
           var names = refNames(alias)
@@ -1155,7 +1351,11 @@
           if (!delTarget) return
           var i = delTarget.index
           var rows = draft.rows.filter(function (_, n) { return n !== i })
-          var nd = { defaultTtl: draft.defaultTtl, rows: rows, dangerousKeywords: draft.dangerousKeywords }
+          var nd = {
+            defaultTtl: draft.defaultTtl, rows: rows,
+            dangerousKeywords: draft.dangerousKeywords,
+            approvalTimeout: draft.approvalTimeout,
+          }
           setDelTarget(null)
           applyDraft(nd, function () { setMsg({ tone: 'ok', text: t('saved') }) })
         }
@@ -1165,6 +1365,7 @@
             defaultTtl: draft.defaultTtl,
             rows: draft.rows,
             dangerousKeywords: list,
+            approvalTimeout: draft.approvalTimeout,
           }, onOk || function () {})
         }
         var kwFail = function (key, params) {
@@ -1328,7 +1529,7 @@
                 'data-on': draft.defaultTtl.trim().toLowerCase() === v ? '1' : '0',
                 onClick: function () {
                   if (!writable) return
-                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows, dangerousKeywords: d.dangerousKeywords } })
+                  setDraft(function (d) { return { defaultTtl: v, rows: d.rows, dangerousKeywords: d.dangerousKeywords, approvalTimeout: d.approvalTimeout } })
                 },
               }, v)
             })),
@@ -1372,15 +1573,36 @@
                   })),
           ),
 
-          h('div', { className: 'dshssh-card dshssh-row' },
-            h('div', null,
-              h('div', { className: 'dshssh-h' }, t('dangerTitle')),
-              h('p', { className: 'dshssh-hint' }, fmt(t('dangerSummary'), { n: (draft.dangerousKeywords || []).length })),
+          h('div', { className: 'dshssh-card' },
+            h('div', { className: 'dshssh-row' },
+              h('div', null,
+                h('div', { className: 'dshssh-h' }, t('dangerTitle')),
+                h('p', { className: 'dshssh-hint' }, fmt(t('dangerSummary'), { n: (draft.dangerousKeywords || []).length })),
+              ),
+              h('button', {
+                type: 'button', className: 'dshssh-btn', disabled: !writable,
+                onClick: function () { setKwOpen(true) },
+              }, t('dangerManage')),
             ),
-            h('button', {
-              type: 'button', className: 'dshssh-btn', disabled: !writable,
-              onClick: function () { setKwOpen(true) },
-            }, t('dangerManage')),
+            h('div', { className: 'dshssh-row' },
+              h('span', { className: 'dshssh-lbl' }, t('apprTimeout')),
+              h('input', {
+                className: 'dshssh-in', type: 'number', min: '30', max: '600', step: '1',
+                value: String(draft.approvalTimeout), disabled: !writable,
+                onChange: function (ev) {
+                  var n = Number(ev.target.value)
+                  setDraft(function (d) {
+                    return {
+                      defaultTtl: d.defaultTtl, rows: d.rows,
+                      dangerousKeywords: d.dangerousKeywords,
+                      approvalTimeout: Number.isInteger(n) && n >= 30 && n <= 600 ? n : d.approvalTimeout,
+                    }
+                  })
+                },
+              }),
+              h('span', { className: 'dshssh-unit' }, 's'),
+            ),
+            h('p', { className: 'dshssh-hint' }, fmt(t('apprTimeoutHint'), { n: draft.approvalTimeout })),
           ),
 
           h('div', { className: 'dshssh-card dshssh-row' },
@@ -1938,13 +2160,15 @@
           }
         }
         function HeaderButton() {
-          return h('button', {
-            type: 'button',
-            className: 'dshssh-header-btn',
-            title: t('connTabTitle'),
-            'aria-label': t('connTabTitle'),
-            onClick: openPanel,
-          }, SshIcon(16), h('span', null, 'SSH'))
+          return h('div', null,
+            h('button', {
+              type: 'button',
+              className: 'dshssh-header-btn',
+              title: t('connTabTitle'),
+              'aria-label': t('connTabTitle'),
+              onClick: openPanel,
+            }, SshIcon(16), h('span', null, 'SSH')),
+          )
         }
         var HEADER_SLOT = 'conversation.session.header.utilities'
         ctx.effect(function () {
@@ -1954,6 +2178,24 @@
           var reg = function () { return ctx.slots.register(options, HeaderButton) }
           return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(HEADER_SLOT, reg) : reg()
         }, 'dsh-ssh: ' + HEADER_SLOT)
+
+        // 5) 危险命令审批：轮询与弹窗挂到 root 级 shell.overlay 全局浮层。
+        //    不依赖是否打开会话，也没有多会话 owner 交接，避免"弹窗不出现"。
+        function ApprovalLayer() {
+          return h('div', null,
+            h(ApprovalMonitor),
+            h(ApprovalDialog, { t: t }),
+          )
+        }
+        var OVERLAY_SLOT = 'shell.overlay'
+        ctx.effect(function () {
+          var options = {
+            name: OVERLAY_SLOT, id: KEY + ':approval', order: 40, locale: NS,
+            inject: function () { return {} },
+          }
+          var reg = function () { return ctx.slots.register(options, ApprovalLayer) }
+          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(OVERLAY_SLOT, reg) : reg()
+        }, 'dsh-ssh: ' + OVERLAY_SLOT)
       }
 
       exports.apply = apply
