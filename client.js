@@ -514,20 +514,18 @@
         items: [],
         status: null, // { id, tone, text }
         claimed: null, // 正在处理的审批 id，防止重复提交
-        renderOwner: null, // 当前负责渲染弹窗的组件 token，保证多会话只弹一个窗
         listeners: [],
         emit: function () {
           for (var i = 0; i < approvalBus.listeners.length; i++) approvalBus.listeners[i]()
         },
         setStatus: function (s) { approvalBus.status = s; approvalBus.emit() },
       }
-      function useApproval(onEmit) {
+      function useApproval() {
         var tickState = useState(0)
         var force = tickState[1]
         useEffect(function () {
           function listener() {
             force(function (n) { return n + 1 })
-            if (typeof onEmit === 'function') onEmit()
           }
           approvalBus.listeners.push(listener)
           return function () {
@@ -555,7 +553,6 @@
       }
       // 会话头部监听器：轮询全局待审批项，有则更新共享 bus。
       function ApprovalMonitor() {
-        useApproval() // 订阅 bus 变化，让弹窗随 bus 重渲染
         useEffect(function () {
           var alive = true
           function poll() {
@@ -577,15 +574,10 @@
       // 单一审批弹窗：展示完整命令、命中词、目标主机、发起会话；允许/拒绝。
       function ApprovalDialog(p) {
         var t = p.t
-        // 只有一个挂载实例负责渲染弹窗：用稳定 token 抢 owner，其他 emit 时也尝试接手。
-        var tokenState = useState(function () { return {} })
-        var token = tokenState[0]
-        function claim() { if (!bus.renderOwner) { bus.renderOwner = token } }
-        var bus = useApproval(claim)
+        var bus = useApproval() // 订阅 bus 变化重渲染；浮层全局唯一，无需多实例 owner 交接
         ensureCss()
-        claim()
         var items = bus.items
-        if (bus.renderOwner !== token || !items.length) return null
+        if (!items.length) return null
         var item = items[0]
         var status = bus.status
         var statusSame = status && status.id === item.id
@@ -810,7 +802,7 @@
         '.dshssh-header-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#555) 40%,transparent);background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;white-space:nowrap}',
         '.dshssh-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.24))}',
         '.dshssh-header-btn span{font-weight:600}',
-        '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45)}',
+        '.dshssh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.45);pointer-events:auto}',
         '.dshssh-modal-inner{width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:14px;padding:18px;display:grid;gap:12px;background:var(--dsw-alias-bg-body,var(--dsw-alias-settings-card-fill,#fff));color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l);box-shadow:0 12px 40px rgba(0,0,0,.28)}',
         '.dshssh-modal-title{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:600;margin:0}',
         '.dshssh-fields{display:grid;gap:10px}',
@@ -2173,8 +2165,6 @@
               'aria-label': t('connTabTitle'),
               onClick: openPanel,
             }, SshIcon(16), h('span', null, 'SSH')),
-            h(ApprovalMonitor),
-            h(ApprovalDialog, { t: t }),
           )
         }
         var HEADER_SLOT = 'conversation.session.header.utilities'
@@ -2185,6 +2175,24 @@
           var reg = function () { return ctx.slots.register(options, HeaderButton) }
           return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(HEADER_SLOT, reg) : reg()
         }, 'dsh-ssh: ' + HEADER_SLOT)
+
+        // 5) 危险命令审批：轮询与弹窗挂到 root 级 shell.overlay 全局浮层。
+        //    不依赖是否打开会话，也没有多会话 owner 交接，避免"弹窗不出现"。
+        function ApprovalLayer() {
+          return h('div', null,
+            h(ApprovalMonitor),
+            h(ApprovalDialog, { t: t }),
+          )
+        }
+        var OVERLAY_SLOT = 'shell.overlay'
+        ctx.effect(function () {
+          var options = {
+            name: OVERLAY_SLOT, id: KEY + ':approval', order: 40, locale: NS,
+            inject: function () { return {} },
+          }
+          var reg = function () { return ctx.slots.register(options, ApprovalLayer) }
+          return typeof ctx.slots.inject === 'function' ? ctx.slots.inject(OVERLAY_SLOT, reg) : reg()
+        }, 'dsh-ssh: ' + OVERLAY_SLOT)
       }
 
       exports.apply = apply
