@@ -59,6 +59,50 @@
         'connect', 'exec', 'exec-error', 'sftp-error',
         'danger-prompt', 'danger-approved', 'danger-blocked',
       ]
+      // 日志类别：执行日志与危险拦截互斥，合起来即全部事件；用于弹窗的粗筛下拉。
+      var AUDIT_CATEGORIES = [
+        { value: '', label: 'auditCategoryAll', events: [] },
+        { value: 'danger', label: 'auditCategoryDanger', events: ['danger-prompt', 'danger-approved', 'danger-blocked'] },
+        { value: 'exec', label: 'auditCategoryExec', events: ['connect', 'exec', 'exec-error', 'sftp-error'] },
+      ]
+      function auditCatEvents(category) {
+        for (var i = 0; i < AUDIT_CATEGORIES.length; i++) {
+          if (AUDIT_CATEGORIES[i].value === category) return AUDIT_CATEGORIES[i].events
+        }
+        return []
+      }
+      // 类别与单事件是叠加交集。联动规则：改动其一后若两者冲突（交集必空），
+      // 自动清掉另一个，避免出现「选了危险拦截却留着 exec」这样查不到结果的困惑。
+      // 抽成纯函数，测试文件 tests/test-audit-link.mjs 复刻同款实现验证。
+      function auditLinkByCategory(category, event) {
+        var events = auditCatEvents(category)
+        return events.length && event && events.indexOf(event) < 0 ? '' : event
+      }
+      function auditLinkByEvent(category, event) {
+        var events = auditCatEvents(category)
+        return events.length && event && events.indexOf(event) < 0 ? '' : category
+      }
+      // 审计列表：危险类事件（danger-prompt/approved/blocked）的指令用红色显示。
+      function auditIsDanger(event) {
+        return event === 'danger-prompt' || event === 'danger-approved' || event === 'danger-blocked'
+      }
+      // 审计列表：没有 command 时按优先级取其他字段兜底；都没有则返回空串（由渲染显示占位符）。
+      function auditDetail(row) {
+        var keys = ['command', 'error', 'reason', 'keyword', 'tool', 'host']
+        for (var i = 0; i < keys.length; i++) {
+          var v = row[keys[i]]
+          if (v !== undefined && v !== null && String(v) !== '') return String(v)
+        }
+        return ''
+      }
+      // 审计列表：极简时间标签 MM-DD HH:mm（本地时间），避免长 ISO 串挤占指令。
+      function auditShortTime(ts) {
+        if (!ts) return ''
+        var d = new Date(ts)
+        if (isNaN(d.getTime())) return String(ts).slice(0, 16)
+        var p = function (n) { return n < 10 ? '0' + n : String(n) }
+        return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+      }
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -93,6 +137,9 @@
         auditLoading: '读取中…',
         auditEmpty: '暂无审计记录。',
         auditFilterAll: '全部事件',
+        auditCategoryAll: '全部类别',
+        auditCategoryDanger: '危险指令拦截',
+        auditCategoryExec: '执行日志',
         auditReload: '刷新',
         auditAliasAll: '全部档案',
         auditAgentPlaceholder: '会话 ID（完整）',
@@ -265,6 +312,9 @@
         auditLoading: 'Loading…',
         auditEmpty: 'No audit records yet.',
         auditFilterAll: 'All events',
+        auditCategoryAll: 'All categories',
+        auditCategoryDanger: 'Danger blocks',
+        auditCategoryExec: 'Execution logs',
         auditReload: 'Refresh',
         auditAliasAll: 'All hosts',
         auditAgentPlaceholder: 'Session ID (full)',
@@ -784,6 +834,10 @@
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
         '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0;flex-wrap:nowrap}',
         '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.dshssh-audit-line{display:flex;align-items:baseline;gap:8px;min-width:0}',
+        '.dshssh-audit-cmd{flex:1 1 auto;min-width:0;font-size:12px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.dshssh-audit-cmd.dshssh-danger{color:var(--dsw-alias-state-error-primary,#ff453a)}',
+        '.dshssh-audit-time{flex:0 0 auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}',
         '.dshssh-fp-block{display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.12));line-height:1.5;white-space:normal;word-break:break-all;overflow:visible}',
         '.dshssh-badge.dshssh-pending{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
@@ -1083,6 +1137,8 @@
         var auditBusy = auditBusyPair[0], setAuditBusy = auditBusyPair[1]
         var auditFilterPair = useState('')
         var auditFilter = auditFilterPair[0], setAuditFilter = auditFilterPair[1]
+        var auditCategoryPair = useState('')
+        var auditCategory = auditCategoryPair[0], setAuditCategory = auditCategoryPair[1]
         var auditAliasPair = useState('')
         var auditAlias = auditAliasPair[0], setAuditAlias = auditAliasPair[1]
         var auditAgentPair = useState('')
@@ -1409,11 +1465,15 @@
           var alias = o.alias !== undefined ? o.alias : auditAlias
           var agent = o.agentId !== undefined ? o.agentId : auditAgent
           var offset = o.offset !== undefined ? o.offset : auditOffset
+          var categoryValue = o.category !== undefined ? o.category : auditCategory
           setAuditBusy(true)
           var body = { limit: AUDIT_PAGE_SIZE, offset: offset }
           if (filter) body.event = filter
           if (alias) body.alias = alias
           if (agent) body.agentId = agent
+          // 类别是粗筛：把类别映射成事件数组交给后端，与上面的 event 单选取交集。
+          var category = AUDIT_CATEGORIES.filter(function (c) { return c.value === categoryValue })[0]
+          if (category && category.events.length) body.events = category.events.slice()
           post(AUDIT_READ_PATH, body, function (data) {
             var entries = Array.isArray(data.entries) ? data.entries : []
             setAuditRows(entries)
@@ -1761,11 +1821,25 @@
             h('p', { className: 'dshssh-hint' }, t('auditHint')),
             h('div', { className: 'dshssh-row' },
               h('select', {
+                className: 'dshssh-in', value: auditCategory,
+                onChange: function (ev) {
+                  var v = ev.target.value
+                  // 改类别后若当前单事件冲突，清掉它，避免交集为空。
+                  var nextEvent = auditLinkByCategory(v, auditFilter)
+                  setAuditCategory(v); setAuditFilter(nextEvent); setAuditOffset(0)
+                  auditLoad({ category: v, event: nextEvent, offset: 0 })
+                },
+              }, AUDIT_CATEGORIES.map(function (c) {
+                return h('option', { key: c.value, value: c.value }, t(c.label))
+              })),
+              h('select', {
                 className: 'dshssh-in', value: auditFilter,
                 onChange: function (ev) {
                   var v = ev.target.value
-                  setAuditFilter(v); setAuditOffset(0)
-                  auditLoad({ event: v, offset: 0 })
+                  // 改单事件后若它不属于当前类别，清掉类别，避免交集为空。
+                  var nextCategory = auditLinkByEvent(auditCategory, v)
+                  setAuditFilter(v); setAuditCategory(nextCategory); setAuditOffset(0)
+                  auditLoad({ event: v, category: nextCategory, offset: 0 })
                 },
               }, [''].concat(AUDIT_EVENTS).map(function (ev) {
                 return h('option', { key: ev, value: ev }, ev || t('auditFilterAll'))
@@ -1794,18 +1868,16 @@
             auditRows.length === 0
               ? h('p', { className: 'dshssh-hint' }, t('auditEmpty'))
               : h('div', { className: 'dshssh-hosts' }, auditRows.map(function (row, i) {
-                  var detail = row.command || row.error || row.reason || row.keyword || row.tool || ''
+                  var detail = auditDetail(row)
+                  var danger = auditIsDanger(row.event)
+                  var time = auditShortTime(row.ts)
                   return h('div', { className: 'dshssh-host', key: i },
-                    h('div', { className: 'dshssh-host-main' },
-                      h('div', { className: 'dshssh-host-title' },
-                        h('span', null, row.event || '?'),
-                        row.alias ? h('span', { className: 'dshssh-badge' }, row.alias) : null,
-                      ),
-                      h('div', { className: 'dshssh-host-meta' },
-                        String(row.ts || '').replace('T', ' ').replace(/\.\d+Z$/, '') +
-                        (row.agentId ? ' · ' + String(row.agentId).slice(0, 8) : '')
-                      ),
-                      detail ? h('code', { className: 'dshssh-fp' }, String(detail)) : null,
+                    h('div', { className: 'dshssh-audit-line' },
+                      h('span', {
+                        className: 'dshssh-audit-cmd' + (danger ? ' dshssh-danger' : ''),
+                        title: detail,
+                      }, detail || '—'),
+                      time ? h('span', { className: 'dshssh-audit-time' }, time) : null,
                     ),
                   )
                 })),
