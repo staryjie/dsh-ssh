@@ -82,6 +82,27 @@
         var events = auditCatEvents(category)
         return events.length && event && events.indexOf(event) < 0 ? '' : category
       }
+      // 审计列表：危险类事件（danger-prompt/approved/blocked）的指令用红色显示。
+      function auditIsDanger(event) {
+        return event === 'danger-prompt' || event === 'danger-approved' || event === 'danger-blocked'
+      }
+      // 审计列表：没有 command 时按优先级取其他字段兜底；都没有则返回空串（由渲染显示占位符）。
+      function auditDetail(row) {
+        var keys = ['command', 'error', 'reason', 'keyword', 'tool', 'host']
+        for (var i = 0; i < keys.length; i++) {
+          var v = row[keys[i]]
+          if (v !== undefined && v !== null && String(v) !== '') return String(v)
+        }
+        return ''
+      }
+      // 审计列表：极简时间标签 MM-DD HH:mm（本地时间），避免长 ISO 串挤占指令。
+      function auditShortTime(ts) {
+        if (!ts) return ''
+        var d = new Date(ts)
+        if (isNaN(d.getTime())) return String(ts).slice(0, 16)
+        var p = function (n) { return n < 10 ? '0' + n : String(n) }
+        return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+      }
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -813,6 +834,10 @@
         '.dshssh-host-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:2px;word-break:break-all}',
         '.dshssh-host-key{display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0;flex-wrap:nowrap}',
         '.dshssh-fp{font-size:10px;color:var(--dsw-alias-label-secondary);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.dshssh-audit-line{display:flex;align-items:baseline;gap:8px;min-width:0}',
+        '.dshssh-audit-cmd{flex:1 1 auto;min-width:0;font-size:12px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.dshssh-audit-cmd.dshssh-danger{color:var(--dsw-alias-state-error-primary,#ff453a)}',
+        '.dshssh-audit-time{flex:0 0 auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}',
         '.dshssh-fp-block{display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-interactive-bg,rgba(127,127,127,.12));line-height:1.5;white-space:normal;word-break:break-all;overflow:visible}',
         '.dshssh-badge.dshssh-pending{color:var(--dsw-alias-state-warn-primary,#ff9f0a);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#ff9f0a) 55%,transparent)}',
         '.dshssh-host[data-online="1"]{border-color:var(--dsw-alias-state-success-primary,#34c759);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#34c759) 6%,transparent)}',
@@ -1843,18 +1868,16 @@
             auditRows.length === 0
               ? h('p', { className: 'dshssh-hint' }, t('auditEmpty'))
               : h('div', { className: 'dshssh-hosts' }, auditRows.map(function (row, i) {
-                  var detail = row.command || row.error || row.reason || row.keyword || row.tool || ''
+                  var detail = auditDetail(row)
+                  var danger = auditIsDanger(row.event)
+                  var time = auditShortTime(row.ts)
                   return h('div', { className: 'dshssh-host', key: i },
-                    h('div', { className: 'dshssh-host-main' },
-                      h('div', { className: 'dshssh-host-title' },
-                        h('span', null, row.event || '?'),
-                        row.alias ? h('span', { className: 'dshssh-badge' }, row.alias) : null,
-                      ),
-                      h('div', { className: 'dshssh-host-meta' },
-                        String(row.ts || '').replace('T', ' ').replace(/\.\d+Z$/, '') +
-                        (row.agentId ? ' · ' + String(row.agentId).slice(0, 8) : '')
-                      ),
-                      detail ? h('code', { className: 'dshssh-fp' }, String(detail)) : null,
+                    h('div', { className: 'dshssh-audit-line' },
+                      h('span', {
+                        className: 'dshssh-audit-cmd' + (danger ? ' dshssh-danger' : ''),
+                        title: detail,
+                      }, detail || '—'),
+                      time ? h('span', { className: 'dshssh-audit-time' }, time) : null,
                     ),
                   )
                 })),
