@@ -65,6 +65,23 @@
         { value: 'danger', label: 'auditCategoryDanger', events: ['danger-prompt', 'danger-approved', 'danger-blocked'] },
         { value: 'exec', label: 'auditCategoryExec', events: ['connect', 'exec', 'exec-error', 'sftp-error'] },
       ]
+      function auditCatEvents(category) {
+        for (var i = 0; i < AUDIT_CATEGORIES.length; i++) {
+          if (AUDIT_CATEGORIES[i].value === category) return AUDIT_CATEGORIES[i].events
+        }
+        return []
+      }
+      // 类别与单事件是叠加交集。联动规则：改动其一后若两者冲突（交集必空），
+      // 自动清掉另一个，避免出现「选了危险拦截却留着 exec」这样查不到结果的困惑。
+      // 抽成纯函数，测试文件 tests/test-audit-link.mjs 复刻同款实现验证。
+      function auditLinkByCategory(category, event) {
+        var events = auditCatEvents(category)
+        return events.length && event && events.indexOf(event) < 0 ? '' : event
+      }
+      function auditLinkByEvent(category, event) {
+        var events = auditCatEvents(category)
+        return events.length && event && events.indexOf(event) < 0 ? '' : category
+      }
 
       // 占位符用 %x，避免和 DSH 自己的 {name} 插值冲突。
       var zh = {
@@ -1782,8 +1799,10 @@
                 className: 'dshssh-in', value: auditCategory,
                 onChange: function (ev) {
                   var v = ev.target.value
-                  setAuditCategory(v); setAuditOffset(0)
-                  auditLoad({ category: v, offset: 0 })
+                  // 改类别后若当前单事件冲突，清掉它，避免交集为空。
+                  var nextEvent = auditLinkByCategory(v, auditFilter)
+                  setAuditCategory(v); setAuditFilter(nextEvent); setAuditOffset(0)
+                  auditLoad({ category: v, event: nextEvent, offset: 0 })
                 },
               }, AUDIT_CATEGORIES.map(function (c) {
                 return h('option', { key: c.value, value: c.value }, t(c.label))
@@ -1792,8 +1811,10 @@
                 className: 'dshssh-in', value: auditFilter,
                 onChange: function (ev) {
                   var v = ev.target.value
-                  setAuditFilter(v); setAuditOffset(0)
-                  auditLoad({ event: v, offset: 0 })
+                  // 改单事件后若它不属于当前类别，清掉类别，避免交集为空。
+                  var nextCategory = auditLinkByEvent(auditCategory, v)
+                  setAuditFilter(v); setAuditCategory(nextCategory); setAuditOffset(0)
+                  auditLoad({ event: v, category: nextCategory, offset: 0 })
                 },
               }, [''].concat(AUDIT_EVENTS).map(function (ev) {
                 return h('option', { key: ev, value: ev }, ev || t('auditFilterAll'))
