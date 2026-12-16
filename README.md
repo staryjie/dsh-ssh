@@ -124,9 +124,17 @@ ssh_set_credential {
 | `ssh_connect` | 按档案别名建立连接，可带 `ttl` |
 | `ssh_exec` | 在指定连接上执行远程命令 |
 | `ssh_batch_exec` | 在多台主机上并发执行同一条命令，逐台返回结果（单台失败不影响其他主机） |
+| `ssh_terminal_open` | 打开交互式 PTY 终端（可跑 top/vim/编译等），输出进入有界环形缓冲 |
+| `ssh_terminal_write` | 向终端写入输入（命令末尾带 `\n`） |
+| `ssh_terminal_read` | 增量读取终端输出（传 `nextSince` 只取新增；溢出时 `truncated=true`） |
+| `ssh_terminal_resize` | 调整终端窗口大小（cols/rows） |
+| `ssh_terminal_close` | 关闭一条终端（不影响 SSH 连接） |
+| `ssh_terminals` | 列出连接上的所有终端状态 |
 | `ssh_sftp_list` | 列出远程目录（最多 500 条） |
 | `ssh_sftp_upload` | 上传本机文件到远程路径 |
 | `ssh_sftp_download` | 下载远程文件到本机路径 |
+| `ssh_sftp_upload_dir` | 递归上传整个本地目录内容（自动续传、跳过符号链接、有规模上限） |
+| `ssh_sftp_download_dir` | 递归下载整个远程目录内容（自动续传、有规模上限） |
 | `ssh_sftp_read` | 读取远程文件内容（文本或 base64，默认上限 64 KiB） |
 | `ssh_sftp_write` | 把文本写入远程文件（覆盖/追加/仅新建，上限 1 MiB） |
 | `ssh_sftp_mkdir` | 创建远程目录（可递归创建父目录） |
@@ -150,6 +158,8 @@ ssh_set_credential {
 时限字符串支持配置卡的全部预设（`10m`、`30m`、`1h`、`3h`、`6h`、`12h`、`18h`、`24h`），也支持 `1d`、`90 分钟`、`2 小时`、`500ms`；纯数字按小时计，最大 24 小时。工具参数也可直接传数字（毫秒）。
 
 批量执行 `ssh_batch_exec` 参数：`profiles`（别名数组，1–50 台，自动去重保序）、`command`、`timeoutMs`（每台超时，默认 60000）、`concurrency`（并发数，默认 5，范围 1–20）。每台用一次性连接，执行完立即断开。返回 `total`/`succeeded`/`failed` 与每台结果（含 stdout、stderr、exitCode 或 error、elapsedMs）。
+
+交互式终端适用于 `tail -f`、`top`、编译等长驻/交互场景：`ssh_terminal_open` 开一条 PTY（默认 80×24），`ssh_terminal_write` 写命令（末尾带 `\n`），`ssh_terminal_read` 用上次返回的 `nextSince` 游标增量取输出（缓冲默认 256 KiB、上限 2 MiB，溢出时 `truncated=true`），结束用 `ssh_terminal_close`。终端随其 SSH 连接 TTL 到期或断开一起销毁；写入内容同样经过危险命令拦截。一次性命令仍推荐 `ssh_exec`。
 
 ### 本机审计日志
 
